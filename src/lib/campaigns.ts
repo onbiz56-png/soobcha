@@ -1,0 +1,424 @@
+import "server-only";
+import { randomInt } from "node:crypto";
+import { and, asc, desc, eq, gte, ilike, inArray, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { db } from "@/db";
+import { campaignItems, campaigns, categories, orderItems, orders, type Campaign, type Order } from "@/db/schema";
+import {
+  CAMPAIGN_STATUSES,
+  DEFAULT_PAYMENT_TEXT,
+  EXCLUDED_ORDER_STATUSES,
+  ORDER_STATUSES,
+  type CampaignStatus,
+  type OrderStatus,
+} from "./constants";
+import { getItemSummaries, type ItemSummary } from "./catalog";
+import { formatMoney, formatNumber, plural } from "./format";
+import { audit, notifyMany, notifyUser, notifyAdmins } from "./notify";
+
+export type Stats = { amount: number; orders: number; units: number };
+const EMPTY: Stats = { amount: 0, orders: 0, units: 0 };
+
+export async function getStats(ids: number[]): Promise<Map<number, Stats>> {
+  const map = new Map<number, Stats>();
+  if (!ids.length) return map;
+  const rows = await db
+    .select({
+      id: orders.campaignId,
+      amount: sql<number>`coalesce(sum(${orders.total}),0)::int`,
+      count: sql<number>`count(*)::int`,
+      units: sql<number>`coalesce(sum(${orders.quantity}),0)::int`,
+    })
+    .from(orders)
+    .where(and(inArray(orders.campaignId, ids), notInArray(orders.status, [...EXCLUDED_ORDER_STATUSES])))
+    .groupBy(orders.campaignId);
+  for (const r of rows) map.set(r.id, { amount: r.amount, orders: r.count, units: r.units });
+  return map;
+}
+
+export function progressValue(c: Pick<Campaign, "goalType">, s: Stats) {
+  return c.goalType === "orders" ? s.orders : c.goalType === "units" ? s.units : s.amount;
+}
+
+export function formatGoalValue(goalType: string, v: number) {
+  if (goalType === "amount") return formatMoney(v);
+  if (goalType === "orders") return `${formatNumber(v)}`;
+  return `${formatNumber(v)}`;
+}
+
+export type CampaignView = {
+  c: Campaign;
+  category: { name: string; slug: string } | null;
+  stats: Stats;
+  value: number;
+  percent: number;
+  remaining: number;
+  goalReached: boolean;
+  canJoin: boolean;
+  /** срок вышел, а цель не набрана — ожидается решение организатора */
+  pendingDecision: boolean;
+  msLeft: number;
+  progressText: string;
+  remainingText: string;
+  /** товары каталога закупки: количество и диапазон цен */
+  items: ItemSummary;
+};
+
+export function describeCampaign(
+  c: Campaign,
+  category: { name: string; slug: string } | null,
+  stats: Stats,
+  now: Date,
+  items?: ItemSummary,
+): CampaignView {
+  const value = progressValue(c, stats);
+  const goalReached = value >= c.goalTarget || c.status === "goal_reached";
+  const percent = Math.min(100, Math.round((value / Math.max(1, c.goalTarget)) * 100));
+  const remaining = Math.max(0, c.goalTarget - value);
+  const msLeft = c.endsAt.getTime() - now.getTime();
+  const statusOk = c.status === "open" || (c.status === "goal_reached" && !c.closeOnGoal);
+  const notFull = c.maxTarget == null || value < c.maxTarget;
+  const canJoin = statusOk && now >= c.startsAt && msLeft > 0 && notFull;
+  const pendingDecision = c.status === "open" && msLeft <= 0 && !goalReached;
+  let progressText: string;
+  let remainingText: string;
+  if (c.goalType === "amount") {
+    progressText = `Собрано ${formatMoney(value)} из ${formatMoney(c.goalTarget)}`;
+    remainingText = remaining > 0 ? `Ещё ${formatMoney(remaining)} до цели` : "Цель набрана";
+  } else if (c.goalType === "orders") {
+    progressText = `Набрано ${formatNumber(value)} из ${formatNumber(c.goalTarget)} ${plural(c.goalTarget, "заказа", "заказов", "заказов")}`;
+    remainingText = remaining > 0 ? `Ещё ${remaining} ${plural(remaining, "заказ", "заказа", "заказов")} до цели` : "Цель набрана";
+  } else {
+    progressText = `Набрано ${formatNumber(value)} из ${formatNumber(c.goalTarget)} ${plural(c.goalTarget, "единицы", "единиц", "единиц")}`;
+    remainingText = remaining > 0 ? `Ещё ${remaining} ${plural(remaining, "единица", "единицы", "единиц")} до цели` : "Цель набрана";
+  }
+  const itemSummary = items ?? { count: 0, min: c.unitPrice, max: c.unitPrice };
+  return { c, category, stats, value, percent, remaining, goalReached, canJoin, pendingDecision, msLeft, progressText, remainingText, items: itemSummary };
+}
+
+export async function withViews(
+  rows: { c: Campaign; category: { name: string; slug: string } | null }[],
+  now = new Date(),
+): Promise<CampaignView[]> {
+  const ids = rows.map((r) => r.c.id);
+  const [stats, summaries] = await Promise.all([getStats(ids), getItemSummaries(ids)]);
+  return rows.map((r) => describeCampaign(r.c, r.category, stats.get(r.c.id) ?? EMPTY, now, summaries.get(r.c.id)));
+}
+
+const catSel = { name: categories.name, slug: categories.slug };
+
+export type CatalogFilters = {
+  q?: string;
+  category?: string;
+  status?: string;
+  min?: number;
+  max?: number;
+  sort?: string;
+  limit?: number;
+};
+
+export async function listPublicCampaigns(f: CatalogFilters = {}): Promise<CampaignView[]> {
+  const conds: (SQL | undefined)[] = [];
+  const st = f.status ?? "";
+  if (st === "open") conds.push(eq(campaigns.status, "open"));
+  else if (st === "goal") conds.push(eq(campaigns.status, "goal_reached"));
+  else if (st === "scheduled") conds.push(eq(campaigns.status, "scheduled"));
+  else if (st === "closed") conds.push(inArray(campaigns.status, ["supplier", "in_transit", "ready", "completed"]));
+  else conds.push(inArray(campaigns.status, ["scheduled", "open", "goal_reached"]));
+  conds.push(sql`${campaigns.archivedAt} is null`);
+  if (f.category) conds.push(eq(categories.slug, f.category));
+  if (f.q) {
+    const like = `%${f.q.replace(/[%_]/g, "")}%`;
+    conds.push(
+      or(
+        ilike(campaigns.title, like),
+        ilike(campaigns.brand, like),
+        ilike(categories.name, like),
+        // поиск и по названиям товаров внутри каталога закупки
+        sql`exists (select 1 from ${campaignItems} where ${campaignItems.campaignId} = ${campaigns.id} and ${campaignItems.isActive} and ${campaignItems.title} ilike ${like})`,
+      ),
+    );
+  }
+  if (f.min != null && !Number.isNaN(f.min)) conds.push(gte(campaigns.unitPrice, f.min));
+  if (f.max != null && !Number.isNaN(f.max)) conds.push(lte(campaigns.unitPrice, f.max));
+  const sort = f.sort ?? "new";
+  const orderBy =
+    sort === "price_asc" ? asc(campaigns.unitPrice) : sort === "price_desc" ? desc(campaigns.unitPrice) : sort === "ending" ? asc(campaigns.endsAt) : desc(campaigns.createdAt);
+  const rows = await db
+    .select({ c: campaigns, category: catSel })
+    .from(campaigns)
+    .leftJoin(categories, eq(categories.id, campaigns.categoryId))
+    .where(and(...conds))
+    .orderBy(orderBy);
+  let views = await withViews(rows);
+  if (sort === "popular") views = views.sort((a, b) => b.stats.orders - a.stats.orders);
+  return f.limit ? views.slice(0, f.limit) : views;
+}
+
+export async function getCampaignBySlug(slug: string) {
+  const rows = await db
+    .select({ c: campaigns, category: catSel })
+    .from(campaigns)
+    .leftJoin(categories, eq(categories.id, campaigns.categoryId))
+    .where(eq(campaigns.slug, slug))
+    .limit(1);
+  if (!rows[0]) return null;
+  return (await withViews([rows[0]]))[0];
+}
+
+export async function getCampaignById(id: number) {
+  const rows = await db
+    .select({ c: campaigns, category: catSel })
+    .from(campaigns)
+    .leftJoin(categories, eq(categories.id, campaigns.categoryId))
+    .where(eq(campaigns.id, id))
+    .limit(1);
+  if (!rows[0]) return null;
+  return (await withViews([rows[0]]))[0];
+}
+
+/* ------------------------------ бизнес-логика ------------------------------ */
+
+function paymentText(c: Campaign) {
+  return c.paymentInstructions.trim() || process.env.PAYMENT_INSTRUCTIONS || DEFAULT_PAYMENT_TEXT;
+}
+
+/** Рассылка реквизитов: участие подтверждено → ожидает оплаты */
+export async function requestPayments(campaignId: number, actorId: number | null) {
+  const [c] = await db.select().from(campaigns).where(eq(campaigns.id, campaignId)).limit(1);
+  if (!c) return 0;
+  const changed = await db
+    .update(orders)
+    .set({ status: "awaiting_payment", updatedAt: new Date() })
+    .where(and(eq(orders.campaignId, campaignId), eq(orders.status, "joined")))
+    .returning();
+  for (const o of changed) {
+    await notifyUser(o.userId, {
+      title: `Закупка «${c.title}» собрана — оплатите заказ ${o.number}`,
+      body: `Сумма к оплате: ${formatMoney(o.total)}.\n${paymentText(c)}\nПосле оплаты нажмите «Я оплатил(а)» в личном кабинете.`,
+      link: `/account/orders/${o.number}`,
+    });
+  }
+  if (changed.length) await audit(actorId, "Рассылка реквизитов", "campaign", campaignId, `Заказов: ${changed.length}`);
+  return changed.length;
+}
+
+/** Проверка достижения цели: статус меняется один раз, участники получают уведомление */
+export async function checkGoal(campaignId: number, actorId: number | null = null) {
+  const [c] = await db.select().from(campaigns).where(eq(campaigns.id, campaignId)).limit(1);
+  if (!c || c.status !== "open") return false;
+  const stats = (await getStats([campaignId])).get(campaignId) ?? EMPTY;
+  if (progressValue(c, stats) < c.goalTarget) return false;
+  const upd = await db
+    .update(campaigns)
+    .set({ status: "goal_reached", updatedAt: new Date() })
+    .where(and(eq(campaigns.id, campaignId), eq(campaigns.status, "open")))
+    .returning({ id: campaigns.id });
+  if (!upd.length) return false;
+  await audit(actorId, "Цель набрана", "campaign", campaignId, c.title);
+  const parts = await db.select({ userId: orders.userId }).from(orders).where(eq(orders.campaignId, campaignId));
+  await notifyMany(
+    parts.map((p) => p.userId),
+    { title: `Цель закупки «${c.title}» набрана!`, body: c.closeOnGoal ? "Сбор закрыт. Скоро пришлём реквизиты для оплаты." : "Приём заказов продолжается до окончания срока.", link: `/campaigns/${c.slug}` },
+  );
+  await notifyAdmins({ title: `Цель набрана: «${c.title}»`, link: `/admin/campaigns/${c.id}` });
+  if (c.closeOnGoal) await requestPayments(campaignId, actorId);
+  return true;
+}
+
+let lastSync = 0;
+export async function syncCampaigns(force = false) {
+  const nowMs = Date.now();
+  if (!force && nowMs - lastSync < 8000) return;
+  lastSync = nowMs;
+  const now = new Date();
+  await db
+    .update(campaigns)
+    .set({ status: "open", updatedAt: now })
+    .where(and(eq(campaigns.status, "scheduled"), lte(campaigns.startsAt, now)));
+  const open = await db.select({ id: campaigns.id }).from(campaigns).where(eq(campaigns.status, "open"));
+  for (const o of open) await checkGoal(o.id);
+  const needPay = await db
+    .selectDistinct({ id: campaigns.id })
+    .from(campaigns)
+    .innerJoin(orders, eq(orders.campaignId, campaigns.id))
+    .where(
+      and(
+        eq(campaigns.status, "goal_reached"),
+        eq(orders.status, "joined"),
+        or(eq(campaigns.closeOnGoal, true), lte(campaigns.endsAt, now)),
+      ),
+    );
+  for (const n of needPay) await requestPayments(n.id, null);
+}
+
+export type JoinLine = { itemId: number; /** индекс в списке вариантов товара, -1 — у товара нет вариантов */ variantIndex: number; quantity: number };
+
+export type JoinInput = {
+  campaignId: number;
+  userId: number;
+  lines: JoinLine[];
+  deliveryMethod: string;
+  deliveryAddress: string;
+  contactName: string;
+  contactPhone: string;
+  comment: string;
+};
+
+export async function joinCampaign(input: JoinInput): Promise<{ error: string } | { number: string }> {
+  if (!input.lines.length) return { error: "Выберите хотя бы один товар" };
+  const res = await db.transaction(async (tx) => {
+    const locked = await tx.execute(sql`select id from campaigns where id = ${input.campaignId} for update`);
+    if (!locked.rows.length) return { error: "Закупка не найдена" };
+    const [c] = await tx.select().from(campaigns).where(eq(campaigns.id, input.campaignId)).limit(1);
+    const now = new Date();
+    const statRows = await tx
+      .select({
+        amount: sql<number>`coalesce(sum(${orders.total}),0)::int`,
+        count: sql<number>`count(*)::int`,
+        units: sql<number>`coalesce(sum(${orders.quantity}),0)::int`,
+      })
+      .from(orders)
+      .where(and(eq(orders.campaignId, c.id), notInArray(orders.status, [...EXCLUDED_ORDER_STATUSES])));
+    const stats: Stats = { amount: statRows[0].amount, orders: statRows[0].count, units: statRows[0].units };
+    const view = describeCampaign(c, null, stats, now);
+    if (!view.canJoin) return { error: "Сбор по этой закупке завершён или не открыт" };
+    if (!c.deliveryMethods.includes(input.deliveryMethod)) return { error: "Выберите способ получения" };
+
+    // позиции проверяются только по каталогу ЭТОЙ закупки; цены берутся из базы, а не из формы
+    const catalog = await tx
+      .select()
+      .from(campaignItems)
+      .where(and(eq(campaignItems.campaignId, c.id), eq(campaignItems.isActive, true)));
+    const byId = new Map(catalog.map((i) => [i.id, i]));
+    const rows: { itemId: number; title: string; variant: string; quantity: number; unitPrice: number; total: number }[] = [];
+    const seen = new Set<string>();
+    for (const l of input.lines) {
+      const item = byId.get(l.itemId);
+      if (!item) return { error: "Одного из выбранных товаров нет в этой закупке. Обновите страницу и повторите." };
+      if (!Number.isInteger(l.quantity) || l.quantity < 1 || l.quantity > 99) return { error: "Некорректное количество" };
+      let variant = "";
+      if (item.variants.length) {
+        if (!Number.isInteger(l.variantIndex) || l.variantIndex < 0 || l.variantIndex >= item.variants.length) {
+          return { error: `«${item.title}»: выберите ${item.variantLabel.toLowerCase()}` };
+        }
+        variant = item.variants[l.variantIndex];
+      }
+      const key = `${item.id}|${variant}`;
+      if (seen.has(key)) return { error: "Повторяющаяся позиция в заказе" };
+      seen.add(key);
+      rows.push({ itemId: item.id, title: item.title, variant, quantity: l.quantity, unitPrice: item.price, total: item.price * l.quantity });
+    }
+    const total = rows.reduce((sum, r) => sum + r.total, 0);
+    const units = rows.reduce((sum, r) => sum + r.quantity, 0);
+    if (units > 999) return { error: "Слишком большой заказ. Разбейте его на несколько." };
+    const add = c.goalType === "orders" ? 1 : c.goalType === "units" ? units : total;
+    if (c.maxTarget != null && view.value + add > c.maxTarget) return { error: "Превышен максимальный объём закупки. Уменьшите количество." };
+
+    const number = `ЗК-${randomInt(100000, 999999)}`;
+    const [order] = await tx
+      .insert(orders)
+      .values({
+        number,
+        userId: input.userId,
+        campaignId: c.id,
+        variant: "",
+        quantity: units,
+        unitPrice: Math.round(total / units), // средняя цена единицы; точные цены — в позициях заказа
+        total,
+        status: "joined",
+        deliveryMethod: input.deliveryMethod,
+        deliveryAddress: input.deliveryAddress,
+        contactName: input.contactName,
+        contactPhone: input.contactPhone,
+        comment: input.comment,
+      })
+      .returning({ id: orders.id });
+    await tx.insert(orderItems).values(rows.map((r) => ({ ...r, orderId: order.id })));
+    return { number, title: c.title, total };
+  });
+  if ("error" in res) return { error: res.error as string };
+  await notifyUser(input.userId, {
+    title: `Вы в закупке! Заказ ${res.number}`,
+    body: `«${res.title}», сумма ${formatMoney(res.total)}. Оплата не требуется сейчас: реквизиты придут, когда закупка наберёт цель.`,
+    link: `/account/orders/${res.number}`,
+  });
+  await checkGoal(input.campaignId);
+  return { number: res.number };
+}
+
+const ORDER_PROPAGATION: Partial<Record<CampaignStatus, { from: OrderStatus[]; to: OrderStatus; text: string }>> = {
+  supplier: { from: ["paid"], to: "handed_to_supplier", text: "Заказ передан поставщику" },
+  in_transit: { from: ["paid", "handed_to_supplier"], to: "in_transit", text: "Заказ в пути" },
+  ready: { from: ["paid", "handed_to_supplier", "in_transit"], to: "ready", text: "Заказ готов к получению" },
+};
+
+export async function setCampaignStatus(id: number, status: CampaignStatus, actorId: number, note = "") {
+  const [c] = await db.select().from(campaigns).where(eq(campaigns.id, id)).limit(1);
+  if (!c) return;
+  const archived = status === "cancelled" ? new Date() : null;
+  await db
+    .update(campaigns)
+    .set({ status, updatedAt: new Date(), ...(status === "cancelled" ? { archivedAt: archived } : {}), ...(status === "draft" ? { archivedAt: null } : {}) })
+    .where(eq(campaigns.id, id));
+  await audit(actorId, "Смена статуса закупки", "campaign", id, `${CAMPAIGN_STATUSES[c.status as CampaignStatus]} → ${CAMPAIGN_STATUSES[status]} ${note}`.trim());
+
+  if (status === "cancelled") {
+    const list = await db.select().from(orders).where(eq(orders.campaignId, id));
+    for (const o of list) {
+      if (["cancelled", "refunded", "received", "refund_pending"].includes(o.status)) continue;
+      const wasPaid = ["paid", "handed_to_supplier", "in_transit", "ready"].includes(o.status);
+      await db
+        .update(orders)
+        .set({ status: wasPaid ? "refund_pending" : "cancelled", updatedAt: new Date() })
+        .where(eq(orders.id, o.id));
+      await notifyUser(o.userId, {
+        title: `Закупка «${c.title}» отменена`,
+        body: wasPaid ? `По заказу ${o.number} оформляется возврат ${formatMoney(o.total)}.` : `Заказ ${o.number} отменён, оплата не требуется.`,
+        link: `/account/orders/${o.number}`,
+      });
+    }
+    return;
+  }
+  const prop = ORDER_PROPAGATION[status];
+  if (prop) {
+    const changed = await db
+      .update(orders)
+      .set({ status: prop.to, updatedAt: new Date() })
+      .where(and(eq(orders.campaignId, id), inArray(orders.status, prop.from)))
+      .returning();
+    for (const o of changed) {
+      await notifyUser(o.userId, {
+        title: `${prop.text}: ${o.number}`,
+        body: `Закупка «${c.title}» — ${CAMPAIGN_STATUSES[status]}.`,
+        link: `/account/orders/${o.number}`,
+      });
+    }
+  }
+}
+
+/** Нужны платежи — после смены в goal_reached вручную */
+export async function setOrderStatus(orderId: number, status: OrderStatus, actorId: number) {
+  const [o] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+  if (!o || o.status === status) return;
+  const now = new Date();
+  await db
+    .update(orders)
+    .set({
+      status,
+      updatedAt: now,
+      ...(status === "paid" ? { paidAt: now } : {}),
+      ...(status === "refunded" ? { refundedAt: now } : {}),
+    })
+    .where(eq(orders.id, orderId));
+  await audit(actorId, "Смена статуса заказа", "order", o.number, `${ORDER_STATUSES[o.status as OrderStatus]} → ${ORDER_STATUSES[status]}`);
+  await notifyUser(o.userId, {
+    title: `Заказ ${o.number}: ${ORDER_STATUSES[status]}`,
+    body: status === "paid" ? "Оплата получена, спасибо!" : status === "refunded" ? `Возврат ${formatMoney(o.total)} выполнен.` : status === "refund_pending" ? "Мы оформляем возврат средств." : "",
+    link: `/account/orders/${o.number}`,
+  });
+  if (status === "cancelled" || status === "refund_pending" || status === "refunded") {
+    // отменённые заказы выпадают из прогресса — цель может быть не набрана снова, но статус не откатываем
+  }
+}
+
+export type OrderRow = Order & { campaignTitle: string; campaignSlug: string; image: string | null };

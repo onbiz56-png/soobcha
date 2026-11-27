@@ -1,0 +1,111 @@
+import "server-only";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { db } from "@/db";
+import { campaignItems, campaignSections, campaigns, orderItems, type CampaignItem, type CampaignSection, type OrderItem } from "@/db/schema";
+
+export async function getCampaignSections(campaignId: number): Promise<CampaignSection[]> {
+  return db.select().from(campaignSections).where(eq(campaignSections.campaignId, campaignId)).orderBy(asc(campaignSections.sortOrder), asc(campaignSections.id));
+}
+
+/** Группировка товаров по подкатегориям; товары без раздела идут в конец без заголовка */
+export function groupBySection<T extends { sectionId: number | null }>(sections: CampaignSection[], items: T[]) {
+  const groups: { section: CampaignSection | null; items: T[] }[] = [];
+  for (const sec of sections) {
+    const list = items.filter((i) => i.sectionId === sec.id);
+    if (list.length) groups.push({ section: sec, items: list });
+  }
+  const known = new Set(sections.map((s) => s.id));
+  const rest = items.filter((i) => i.sectionId == null || !known.has(i.sectionId));
+  if (rest.length) groups.push({ section: null, items: rest });
+  return groups;
+}
+
+export type ItemSummary = { count: number; min: number; max: number };
+
+/** Товары каталога одной закупки. По умолчанию — только активные (видимые покупателям). */
+export async function getCampaignItems(campaignId: number, opts: { all?: boolean } = {}): Promise<CampaignItem[]> {
+  return db
+    .select()
+    .from(campaignItems)
+    .where(opts.all ? eq(campaignItems.campaignId, campaignId) : and(eq(campaignItems.campaignId, campaignId), eq(campaignItems.isActive, true)))
+    .orderBy(asc(campaignItems.sortOrder), asc(campaignItems.id));
+}
+
+/** Количество товаров и диапазон цен по закупкам — для карточек в каталоге */
+export async function getItemSummaries(ids: number[]): Promise<Map<number, ItemSummary>> {
+  const map = new Map<number, ItemSummary>();
+  if (!ids.length) return map;
+  const rows = await db
+    .select({
+      id: campaignItems.campaignId,
+      count: sql<number>`count(*)::int`,
+      min: sql<number>`min(${campaignItems.price})::int`,
+      max: sql<number>`max(${campaignItems.price})::int`,
+    })
+    .from(campaignItems)
+    .where(and(inArray(campaignItems.campaignId, ids), eq(campaignItems.isActive, true)))
+    .groupBy(campaignItems.campaignId);
+  for (const r of rows) map.set(r.id, { count: r.count, min: r.min, max: r.max });
+  return map;
+}
+
+/** campaigns.unit_price хранит минимальную цену каталога — по ней работают фильтр и сортировка по цене */
+export async function syncCampaignPrice(campaignId: number) {
+  const [r] = await db
+    .select({ min: sql<number | null>`min(${campaignItems.price})::int` })
+    .from(campaignItems)
+    .where(and(eq(campaignItems.campaignId, campaignId), eq(campaignItems.isActive, true)));
+  await db
+    .update(campaigns)
+    .set({ unitPrice: r?.min ?? 0, updatedAt: new Date() })
+    .where(eq(campaigns.id, campaignId));
+}
+
+export async function getOrderLines(orderIds: number[]): Promise<Map<number, OrderItem[]>> {
+  const map = new Map<number, OrderItem[]>();
+  if (!orderIds.length) return map;
+  const rows = await db.select().from(orderItems).where(inArray(orderItems.orderId, orderIds)).orderBy(asc(orderItems.id));
+  for (const r of rows) {
+    const list = map.get(r.orderId) ?? [];
+    list.push(r);
+    map.set(r.orderId, list);
+  }
+  return map;
+}
+
+export function lineLabel(l: Pick<OrderItem, "title" | "variant" | "quantity">) {
+  return `${l.title}${l.variant ? ` (${l.variant})` : ""} × ${l.quantity}`;
+}
+
+export function linesSummary(lines: OrderItem[] | undefined, max = 2) {
+  if (!lines?.length) return "";
+  const head = lines.slice(0, max).map(lineLabel).join(", ");
+  return lines.length > max ? `${head} и ещё ${lines.length - max}` : head;
+}
+
+/**
+ * Перенос данных со старой модели «закупка = один товар»:
+ * для закупок без каталога создаётся один товар, для заказов без позиций — одна позиция.
+ * Безопасно запускать повторно.
+ */
+export async function backfillCatalog() {
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(7421001)`);
+    await tx.execute(sql`
+      insert into campaign_items (campaign_id, title, description, images, price, retail_price, variant_label, variants, sort_order)
+      select c.id, c.title, '', c.images, c.unit_price, c.retail_price, c.variant_label, c.variants, 0
+      from campaigns c
+      where c.unit_price > 0
+        and not exists (select 1 from campaign_items i where i.campaign_id = c.id)
+    `);
+    await tx.execute(sql`
+      insert into order_items (order_id, item_id, title, variant, quantity, unit_price, total)
+      select o.id,
+             (select i.id from campaign_items i where i.campaign_id = o.campaign_id order by i.sort_order, i.id limit 1),
+             c.title, o.variant, o.quantity, o.unit_price, o.total
+      from orders o
+      join campaigns c on c.id = o.campaign_id
+      where not exists (select 1 from order_items oi where oi.order_id = o.id)
+    `);
+  });
+}

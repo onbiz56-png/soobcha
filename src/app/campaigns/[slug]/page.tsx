@@ -1,0 +1,200 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { getUser, isStaff } from "@/lib/auth";
+import { getCampaignBySlug } from "@/lib/campaigns";
+import { getCampaignItems, getCampaignSections } from "@/lib/catalog";
+import { CAMPAIGN_STATUSES, DELIVERY_METHODS, type CampaignStatus } from "@/lib/constants";
+import { formatDate, priceFrom } from "@/lib/format";
+import { getFavIds } from "@/lib/queries";
+import CampaignCatalog from "@/components/CampaignCatalog";
+import Countdown from "@/components/Countdown";
+import FavoriteButton from "@/components/FavoriteButton";
+import Gallery from "@/components/Gallery";
+import ProgressBar from "@/components/ProgressBar";
+
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const v = await getCampaignBySlug((await params).slug);
+  if (!v || v.c.status === "draft") return {};
+  return {
+    title: v.c.title,
+    description: v.c.shortDescription || v.c.description.slice(0, 160),
+    openGraph: { title: v.c.title, images: v.c.images[0] ? [v.c.images[0]] : undefined },
+  };
+}
+
+export default async function CampaignPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const [v, user] = await Promise.all([getCampaignBySlug(slug), getUser()]);
+  if (!v || (v.c.status === "draft" && !isStaff(user))) notFound();
+  const { c } = v;
+  const [favs, items, sections] = await Promise.all([getFavIds(user?.id), getCampaignItems(c.id), getCampaignSections(c.id)]);
+  const now = new Date().toISOString();
+  const scheduled = c.status === "scheduled";
+  const ended = !v.canJoin && !scheduled;
+
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: c.title,
+    image: c.images,
+    description: c.shortDescription,
+    brand: c.brand ? { "@type": "Brand", name: c.brand } : undefined,
+    offers: {
+      "@type": "AggregateOffer",
+      priceCurrency: "RUB",
+      lowPrice: v.items.min,
+      highPrice: v.items.max,
+      offerCount: v.items.count,
+      availability: v.canJoin ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+    },
+  };
+
+  return (
+    <div className="container-x pt-6">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      <nav className="mb-4 text-sm text-muted">
+        <Link href="/catalog" className="hover:text-olive">Каталог</Link>
+        {v.category && (
+          <>
+            {" / "}
+            <Link href={`/category/${v.category.slug}`} className="hover:text-olive">{v.category.name}</Link>
+          </>
+        )}
+      </nav>
+      {c.status === "draft" && <p className="mb-4 rounded-xl bg-beige px-4 py-3 text-sm">Черновик — виден только сотрудникам.</p>}
+
+      <div className="grid gap-8 lg:grid-cols-[1.2fr_1fr] lg:gap-12">
+        <Gallery images={c.images} alt={c.title} />
+
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="badge badge-olive">{v.pendingDecision ? "Сбор завершён" : CAMPAIGN_STATUSES[c.status as CampaignStatus]}</span>
+            {c.brand && <span className="text-sm text-muted">{c.brand}</span>}
+          </div>
+          <h1 className="mt-3 text-3xl leading-tight md:text-4xl">{c.title}</h1>
+          <p className="mt-2 text-muted">{c.shortDescription}</p>
+
+          {v.items.count > 0 && (
+            <>
+              <div className="mt-5 flex flex-wrap items-baseline gap-3">
+                <span className="text-3xl font-semibold">{priceFrom(v.items.min, v.items.max)}</span>
+                {v.items.count > 1 && <a href="#catalog" className="text-sm text-olive hover:underline">{v.items.count} товаров в каталоге ↓</a>}
+              </div>
+              <p className="mt-1 text-xs text-muted">Цены совместной закупки зафиксированы и не изменятся после оформления участия.</p>
+            </>
+          )}
+
+          <div className="card mt-6 space-y-3 p-5">
+            {!scheduled && (
+              <>
+                <ProgressBar percent={v.percent} reached={v.goalReached} />
+                <div className="flex flex-wrap justify-between gap-2 text-sm">
+                  <span className="font-semibold">{v.progressText}</span>
+                  <span className="text-muted">{v.remainingText}</span>
+                </div>
+              </>
+            )}
+            <div className="flex flex-wrap justify-between gap-2 border-t border-line pt-3 text-sm">
+              <span className="text-muted">{scheduled ? "Сбор начнётся" : "До окончания сбора"}</span>
+              <span className="font-medium">
+                {scheduled ? (
+                  formatDate(c.startsAt, true)
+                ) : v.msLeft > 0 && ["open", "goal_reached"].includes(c.status) ? (
+                  <Countdown endsAt={c.endsAt.toISOString()} serverNow={now} />
+                ) : (
+                  "Сбор завершён"
+                )}
+              </span>
+            </div>
+            <p className="text-xs text-muted">Окончание сбора: {formatDate(c.endsAt, true)} (МСК)</p>
+          </div>
+
+          <div className="mt-5 flex gap-3">
+            {v.canJoin ? (
+              <Link href={`/checkout/${c.slug}`} className="btn btn-primary flex-1">
+                {v.goalReached ? "Цель набрана — присоединиться" : "Участвовать"}
+              </Link>
+            ) : scheduled ? (
+              <span className="btn btn-outline btn-disabled flex-1">Сбор ещё не начался</span>
+            ) : (
+              <span className="btn btn-outline btn-disabled flex-1">{ended ? "Сбор завершён" : "Недоступно"}</span>
+            )}
+            <FavoriteButton campaignId={c.id} initial={favs.has(c.id)} loggedIn={!!user} large />
+          </div>
+          {ended && (
+            <p className="mt-3 text-sm text-muted">
+              Хотите участвовать в следующей закупке?{" "}
+              <Link href="/catalog?status=open" className="font-semibold text-olive hover:underline">Посмотреть открытые закупки</Link>
+            </p>
+          )}
+          {isStaff(user) && (
+            <Link href={`/admin/campaigns/${c.id}`} className="mt-3 inline-block text-sm text-olive hover:underline">Управление закупкой →</Link>
+          )}
+        </div>
+      </div>
+
+      <CampaignCatalog slug={c.slug} items={items} sections={sections} canJoin={v.canJoin} />
+
+      <div className="mt-12 grid gap-10 lg:grid-cols-[1.2fr_1fr] lg:gap-12">
+        <div className="space-y-10">
+          <section>
+            <h2 className="text-2xl">Описание</h2>
+            <div className="prose-text mt-4">
+              {c.description.split(/\n{2,}/).map((p, i) => (
+                <p key={i}>{p}</p>
+              ))}
+            </div>
+          </section>
+          {c.specs.length > 0 && (
+            <section>
+              <h2 className="text-2xl">Характеристики</h2>
+              <dl className="mt-4 divide-y divide-line border-y border-line">
+                {c.specs.map((s) => (
+                  <div key={s.name} className="flex justify-between gap-4 py-3 text-sm">
+                    <dt className="text-muted">{s.name}</dt>
+                    <dd className="text-right font-medium">{s.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
+          {c.faq.length > 0 && (
+            <section>
+              <h2 className="text-2xl">Частые вопросы</h2>
+              <div className="mt-4 divide-y divide-line border-y border-line">
+                {c.faq.map((f) => (
+                  <details key={f.q} className="py-4">
+                    <summary className="flex justify-between gap-4 font-semibold">{f.q}<span className="text-olive">+</span></summary>
+                    <p className="mt-2 text-sm text-muted">{f.a}</p>
+                  </details>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+        <aside className="space-y-6">
+          <section className="card p-5">
+            <h3 className="text-lg">Условия</h3>
+            <ul className="mt-3 space-y-3 text-sm">
+              <li><span className="text-muted">Способы получения: </span>{c.deliveryMethods.map((m) => DELIVERY_METHODS[m as keyof typeof DELIVERY_METHODS] ?? m).join(", ")}</li>
+              {c.deliveryInfo && <li><span className="text-muted">Доставка: </span>{c.deliveryInfo}</li>}
+              {c.estimatedDelivery && <li><span className="text-muted">Ориентировочные сроки: </span>{c.estimatedDelivery}</li>}
+              <li><span className="text-muted">Оплата: </span>после набора цели закупки — по реквизитам, которые придут в личный кабинет и мессенджер.</li>
+              {c.refundRules && <li><span className="text-muted">Отмена и возврат: </span>{c.refundRules}</li>}
+              {!c.closeOnGoal && <li><span className="text-muted">Приём заказов: </span>продолжается до окончания срока, даже если цель набрана.</li>}
+            </ul>
+          </section>
+          {c.supplierInfo && (
+            <section className="card p-5">
+              <h3 className="text-lg">Об организаторе и поставщике</h3>
+              <p className="mt-3 text-sm text-muted">{c.supplierInfo}</p>
+            </section>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}
