@@ -1,29 +1,35 @@
-import { randomBytes } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { getUser, isStaff } from "@/lib/auth";
+import { EXT_BY_TYPE, matchesImageSignature, saveImage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
-const TYPES: Record<string, string> = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
-};
+// Vercel принимает тело запроса не больше 4,5 МБ, поэтому лимит чуть ниже.
+// Крупные фото браузер уменьшает сам перед отправкой (см. ImageField).
+const MAX_BYTES = 4 * 1024 * 1024;
 
 export async function POST(req: Request) {
   const user = await getUser();
   if (!isStaff(user)) return Response.json({ error: "Нет доступа" }, { status: 403 });
-  const form = await req.formData();
-  const file = form.get("file");
+  let file: FormDataEntryValue | null;
+  try {
+    file = (await req.formData()).get("file");
+  } catch {
+    return Response.json({ error: "Не удалось прочитать файл. Возможно, он слишком большой." }, { status: 400 });
+  }
   if (!(file instanceof File)) return Response.json({ error: "Файл не передан" }, { status: 400 });
-  const ext = TYPES[file.type];
-  if (!ext) return Response.json({ error: "Допустимы JPG, PNG, WebP, GIF" }, { status: 400 });
-  if (file.size > 8 * 1024 * 1024) return Response.json({ error: "Файл больше 8 МБ" }, { status: 400 });
-  const dir = path.join(process.cwd(), "uploads");
-  await mkdir(dir, { recursive: true });
-  const name = `${Date.now()}-${randomBytes(4).toString("hex")}.${ext}`;
-  await writeFile(path.join(dir, name), Buffer.from(await file.arrayBuffer()));
-  return Response.json({ url: `/api/uploads/${name}` });
+  if (!EXT_BY_TYPE[file.type]) return Response.json({ error: "Допустимы JPG, PNG, WebP, GIF" }, { status: 400 });
+  if (file.size > MAX_BYTES) return Response.json({ error: "Файл больше 4 МБ" }, { status: 400 });
+  const buf = Buffer.from(await file.arrayBuffer());
+  if (!matchesImageSignature(buf, file.type)) return Response.json({ error: "Файл не похож на изображение" }, { status: 400 });
+  try {
+    const url = await saveImage(buf, file.type);
+    return Response.json({ url });
+  } catch (e) {
+    if (e instanceof Error && e.message === "STORAGE_NOT_CONFIGURED") {
+      return Response.json({ error: "Хранилище изображений не настроено (переменные YC_S3_*)" }, { status: 500 });
+    }
+    console.error("upload failed", e);
+    const code = e instanceof Error ? e.name : "unknown";
+    return Response.json({ error: `Не удалось сохранить файл в хранилище (${code}). Проверьте ключ, имя бакета и роль storage.editor.` }, { status: 500 });
+  }
 }
