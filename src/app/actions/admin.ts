@@ -9,6 +9,7 @@ import { requireAdmin, requireStaff } from "@/lib/auth";
 import { syncCampaignPrice } from "@/lib/catalog";
 import { checkGoal, requestPayments, setCampaignStatus, setOrderStatus } from "@/lib/campaigns";
 import { CAMPAIGN_STATUSES, DELIVERY_METHODS, ORDER_STATUSES, type CampaignStatus, type OrderStatus } from "@/lib/constants";
+import { descendantIds, MAX_CATEGORY_DEPTH, pathTo } from "@/lib/category-tree";
 import { slugify } from "@/lib/format";
 import { audit, notifyMany, notifyUser } from "@/lib/notify";
 import type { ActionState } from "@/components/ActionForm";
@@ -293,24 +294,47 @@ export async function saveCategoryAction(_: ActionState, fd: FormData): Promise<
   const id = Number(fd.get("id")) || 0;
   const name = str(fd, "name");
   if (name.length < 2) return { error: "Укажите название" };
-  const values = { name, description: str(fd, "description"), image: str(fd, "image"), sortOrder: Number(fd.get("sortOrder")) || 0 };
+
+  // родительская категория: проверяем, что дерево не зациклится и не станет слишком глубоким
+  const parentId = Number(fd.get("parentId")) || null;
+  const all = await db.select().from(categories);
+  if (parentId) {
+    if (!all.some((c) => c.id === parentId)) return { error: "Родительская категория не найдена" };
+    if (id && descendantIds(all, id).includes(parentId)) return { error: "Нельзя поместить категорию внутрь самой себя или своей подкатегории" };
+    if (pathTo(all, parentId).length >= MAX_CATEGORY_DEPTH) return { error: `Не больше ${MAX_CATEGORY_DEPTH} уровней вложенности` };
+  }
+
+  const sortOrder = Number(fd.get("sortOrder")) || 0;
+  const values = { name, description: str(fd, "description"), image: str(fd, "image"), sortOrder, parentId };
+  let made = 0;
   if (id) await db.update(categories).set(values).where(eq(categories.id, id));
   else {
-    let slug = slugify(name);
-    const dup = await db.select().from(categories).where(eq(categories.slug, slug)).limit(1);
-    if (dup.length) slug += `-${Math.floor(Math.random() * 900 + 100)}`;
-    await db.insert(categories).values({ ...values, slug });
+    // быстрое добавление: несколько названий через запятую или с новой строки
+    const names = fd.get("multi") ? Array.from(new Set(name.split(/[\n,;]/).map((n) => n.trim()).filter((n) => n.length >= 2))) : [name];
+    if (!names.length) return { error: "Укажите название" };
+    for (const [i, n] of names.entries()) {
+      let slug = slugify(n) || "category";
+      const dup = await db.select().from(categories).where(eq(categories.slug, slug)).limit(1);
+      if (dup.length) slug += `-${Math.floor(Math.random() * 900 + 100)}`;
+      await db.insert(categories).values({ ...values, name: n, slug, sortOrder: sortOrder + i * 10 });
+      made++;
+    }
   }
-  await audit(user.id, id ? "Изменена категория" : "Создана категория", "category", id || name, name);
+  await audit(user.id, id ? "Изменена категория" : parentId ? "Создана подкатегория" : "Создана категория", "category", id || name, name);
   revalidatePath("/", "layout");
-  return { ok: "Сохранено" };
+  return { ok: id ? "Сохранено" : made > 1 ? `Создано: ${made}` : "Создано" };
 }
 
 export async function deleteCategoryAction(fd: FormData) {
   const user = await requireAdmin();
   const id = Number(fd.get("id"));
+  const [cat] = await db.select().from(categories).where(eq(categories.id, id)).limit(1);
+  if (!cat) return;
+  // подкатегории и закупки не теряются: они переходят на уровень выше
+  await db.update(categories).set({ parentId: cat.parentId }).where(eq(categories.parentId, id));
+  await db.update(campaigns).set({ categoryId: cat.parentId }).where(eq(campaigns.categoryId, id));
   await db.delete(categories).where(eq(categories.id, id));
-  await audit(user.id, "Удалена категория", "category", id);
+  await audit(user.id, "Удалена категория", "category", id, cat.name);
   revalidatePath("/", "layout");
 }
 
