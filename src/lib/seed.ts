@@ -10,12 +10,24 @@ const day = 86400000;
 
 let seeding: Promise<void> | null = null;
 
+/** Страховка для старой базы: добавляет недостающие колонки и таблицы, если `drizzle-kit push` ещё не запускали */
+async function ensureSchema() {
+  const stmts = [
+    sql`alter table categories add column if not exists parent_id integer references categories(id) on delete set null`,
+    sql`create table if not exists brands (id serial primary key, slug text not null unique, name text not null, description text not null default '', logo text not null default '', sort_order integer not null default 0, is_active boolean not null default true, created_at timestamptz not null default now())`,
+    sql`create table if not exists brand_categories (id serial primary key, brand_id integer not null references brands(id) on delete cascade, parent_id integer references brand_categories(id) on delete set null, name text not null, sort_order integer not null default 0)`,
+    sql`create index if not exists brand_categories_brand_idx on brand_categories (brand_id)`,
+    sql`alter table campaigns add column if not exists brand_id integer references brands(id) on delete set null`,
+    sql`alter table campaigns add column if not exists brand_category_id integer references brand_categories(id) on delete set null`,
+  ];
+  for (const st of stmts) await db.execute(st);
+}
+
 export function ensureSeed() {
   if (!seeding) {
     // run() наполняет пустую базу демо-данными, backfillCatalog() переносит старые закупки в новую модель «каталог внутри закупки»
     // колонка parent_id добавляется и здесь, чтобы старая база не ломалась, если `drizzle-kit push` ещё не запускали
-    seeding = db
-      .execute(sql`alter table categories add column if not exists parent_id integer references categories(id) on delete set null`)
+    seeding = ensureSchema()
       .then(() => run())
       .then(() => backfillCatalog())
       .catch((e) => {

@@ -1,5 +1,5 @@
 /** Работа с деревом категорий (чистые функции, без обращения к базе) */
-export type CatNode = { id: number; parentId: number | null; slug: string; name: string; sortOrder: number };
+export type CatNode = { id: number; parentId: number | null; slug?: string; name: string; sortOrder: number };
 
 export const MAX_CATEGORY_DEPTH = 5;
 

@@ -12,6 +12,7 @@ import {
 } from "@/app/actions/admin";
 import { requireStaff } from "@/lib/auth";
 import { getCampaignById } from "@/lib/campaigns";
+import { getBrandOptions } from "@/lib/brands";
 import { getCampaignItems, getCampaignSections, getOrderLines, linesSummary } from "@/lib/catalog";
 import { CAMPAIGN_STATUSES, type CampaignStatus } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
@@ -37,7 +38,7 @@ export default async function AdminCampaignPage({
   if (!v) notFound();
   if (user.role !== "admin" && v.c.organizerId !== user.id) redirect("/admin");
   const { c } = v;
-  const [cats, orgs, rows, items, sections] = await Promise.all([
+  const [cats, orgs, rows, items, sections, brandOptions] = await Promise.all([
     getCategories(),
     db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.role, ["admin", "organizer"])),
     db
@@ -48,6 +49,7 @@ export default async function AdminCampaignPage({
       .orderBy(desc(orders.createdAt)),
     getCampaignItems(c.id, { all: true }),
     getCampaignSections(c.id),
+    getBrandOptions(),
   ]);
   const lines = await getOrderLines(rows.map((r) => r.o.id));
   const joined = rows.filter((r) => r.o.status === "joined").length;
@@ -146,7 +148,7 @@ export default async function AdminCampaignPage({
       <section>
         <h2 className="mb-3 text-2xl">Редактирование закупки</h2>
         <div className="max-w-3xl">
-          <CampaignForm campaign={c} categories={cats} organizers={orgs} isAdmin={user.role === "admin"} />
+          <CampaignForm campaign={c} categories={cats} organizers={orgs} brandOptions={brandOptions} isAdmin={user.role === "admin"} />
         </div>
       </section>
     </div>

@@ -21,6 +21,7 @@ export default function Header({ user, unread }: { user: User | null; unread: nu
         <nav className="hidden items-center gap-6 text-sm font-medium md:flex">
           <Link href="/catalog?status=open" className="hover:text-olive">Закупки</Link>
           <Link href="/catalog" className="hover:text-olive">Каталог</Link>
+          <Link href="/brands" className="hover:text-olive">Бренды</Link>
           <Link href="/how-it-works" className="hover:text-olive">Как это работает</Link>
         </nav>
         <form action="/catalog" className="ml-auto hidden max-w-xs flex-1 md:block">

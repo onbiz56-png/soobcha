@@ -4,7 +4,7 @@ import { and, eq, ne, inArray, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { banners, campaignItems, campaignSections, campaigns, categories, orders, supportTickets, users, type Faq, type Spec } from "@/db/schema";
+import { banners, brandCategories, brands, campaignItems, campaignSections, campaigns, categories, orders, supportTickets, users, type Faq, type Spec } from "@/db/schema";
 import { requireAdmin, requireStaff } from "@/lib/auth";
 import { syncCampaignPrice } from "@/lib/catalog";
 import { checkGoal, requestPayments, setCampaignStatus, setOrderStatus } from "@/lib/campaigns";
@@ -64,9 +64,34 @@ export async function saveCampaignAction(_: ActionState, fd: FormData): Promise<
   const methods = fd.getAll("deliveryMethods").map(String).filter((m) => m in DELIVERY_METHODS);
   if (!methods.length) return { error: "Выберите хотя бы один способ получения" };
 
+  // привязка к разделу «Бренды»: "b:ID" — бренд, "c:ID" — категория бренда
+  const ref = str(fd, "brandRef");
+  let brandId: number | null = null;
+  let brandCategoryId: number | null = null;
+  let brandName = "";
+  if (ref.startsWith("c:")) {
+    const [bc] = await db.select().from(brandCategories).where(eq(brandCategories.id, Number(ref.slice(2)) || 0)).limit(1);
+    if (bc) {
+      brandCategoryId = bc.id;
+      brandId = bc.brandId;
+    }
+  } else if (ref.startsWith("b:")) {
+    brandId = Number(ref.slice(2)) || null;
+  }
+  if (brandId) {
+    const [b] = await db.select({ id: brands.id, name: brands.name }).from(brands).where(eq(brands.id, brandId)).limit(1);
+    if (b) brandName = b.name;
+    else {
+      brandId = null;
+      brandCategoryId = null;
+    }
+  }
+
   const values = {
     title,
-    brand: str(fd, "brand"),
+    brand: str(fd, "brand") || brandName,
+    brandId,
+    brandCategoryId,
     shortDescription: str(fd, "shortDescription"),
     description: str(fd, "description"),
     categoryId: Number(fd.get("categoryId")) || null,

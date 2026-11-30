@@ -8,6 +8,7 @@ const tabs = [
   { href: "/admin/campaigns", label: "Закупки", admin: false },
   { href: "/admin/orders", label: "Заказы", admin: false },
   { href: "/admin/categories", label: "Категории", admin: true },
+  { href: "/admin/brands", label: "Бренды", admin: true },
   { href: "/admin/banners", label: "Баннеры", admin: true },
   { href: "/admin/users", label: "Пользователи", admin: true },
   { href: "/admin/notifications", label: "Рассылки", admin: true },

@@ -110,6 +110,9 @@ const catSel = { name: categories.name, slug: categories.slug };
 export type CatalogFilters = {
   q?: string;
   category?: string;
+  brandId?: number;
+  /** категория бренда и все её подкатегории */
+  brandCategoryIds?: number[];
   status?: string;
   min?: number;
   max?: number;
@@ -132,6 +135,8 @@ export async function listPublicCampaigns(f: CatalogFilters = {}): Promise<Campa
     const cat = all.find((c) => c.slug === f.category);
     conds.push(cat ? inArray(campaigns.categoryId, descendantIds(all, cat.id)) : sql`false`);
   }
+  if (f.brandId) conds.push(eq(campaigns.brandId, f.brandId));
+  if (f.brandCategoryIds?.length) conds.push(inArray(campaigns.brandCategoryId, f.brandCategoryIds));
   if (f.q) {
     const like = `%${f.q.replace(/[%_]/g, "")}%`;
     conds.push(

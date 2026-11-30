@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getUser, isStaff } from "@/lib/auth";
 import { getCampaignBySlug } from "@/lib/campaigns";
+import { getBrandContext } from "@/lib/brands";
 import { getCampaignItems, getCampaignSections } from "@/lib/catalog";
 import { pathTo } from "@/lib/category-tree";
 import { CAMPAIGN_STATUSES, DELIVERY_METHODS, type CampaignStatus } from "@/lib/constants";
@@ -31,7 +32,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
   const [v, user] = await Promise.all([getCampaignBySlug(slug), getUser()]);
   if (!v || (v.c.status === "draft" && !isStaff(user))) notFound();
   const { c } = v;
-  const [favs, items, sections, allCats] = await Promise.all([getFavIds(user?.id), getCampaignItems(c.id), getCampaignSections(c.id), getCategories()]);
+  const [favs, items, sections, allCats, brandCtx] = await Promise.all([getFavIds(user?.id), getCampaignItems(c.id), getCampaignSections(c.id), getCategories(), getBrandContext(c.brandId, c.brandCategoryId)]);
   const catPath = pathTo(allCats, c.categoryId);
   const now = new Date().toISOString();
   const scheduled = c.status === "scheduled";
@@ -65,6 +66,18 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
             <Link href={`/category/${k.slug}`} className="hover:text-olive">{k.name}</Link>
           </span>
         ))}
+        {brandCtx && (
+          <>
+            {" · "}
+            <Link href={`/brands/${brandCtx.brand.slug}`} className="hover:text-olive">{brandCtx.brand.name}</Link>
+            {brandCtx.path.map((k) => (
+              <span key={k.id}>
+                {" / "}
+                <Link href={`/brands/${brandCtx.brand.slug}?cat=${k.id}`} className="hover:text-olive">{k.name}</Link>
+              </span>
+            ))}
+          </>
+        )}
       </nav>
       {c.status === "draft" && <p className="mb-4 rounded-xl bg-beige px-4 py-3 text-sm">Черновик — виден только сотрудникам.</p>}
 

@@ -52,6 +52,32 @@ export const categories = pgTable("categories", {
   parentId: integer("parent_id").references((): AnyPgColumn => categories.id, { onDelete: "set null" }),
 });
 
+/** Раздел «Бренды»: бренд → его категории → подкатегории (дерево любой вложенности) */
+export const brands = pgTable("brands", {
+  id: serial("id").primaryKey(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  logo: text("logo").notNull().default(""),
+  sortOrder: integer("sort_order").notNull().default(0),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const brandCategories = pgTable(
+  "brand_categories",
+  {
+    id: serial("id").primaryKey(),
+    brandId: integer("brand_id")
+      .notNull()
+      .references(() => brands.id, { onDelete: "cascade" }),
+    parentId: integer("parent_id").references((): AnyPgColumn => brandCategories.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("brand_categories_brand_idx").on(t.brandId)],
+);
+
 export const banners = pgTable("banners", {
   id: serial("id").primaryKey(),
   title: text("title").notNull(),
@@ -74,6 +100,8 @@ export const campaigns = pgTable(
     slug: text("slug").notNull().unique(),
     title: text("title").notNull(),
     brand: text("brand").notNull().default(""),
+    brandId: integer("brand_id").references(() => brands.id, { onDelete: "set null" }),
+    brandCategoryId: integer("brand_category_id").references(() => brandCategories.id, { onDelete: "set null" }),
     shortDescription: text("short_description").notNull().default(""),
     description: text("description").notNull().default(""),
     categoryId: integer("category_id").references(() => categories.id, { onDelete: "set null" }),
@@ -262,5 +290,7 @@ export type Order = typeof orders.$inferSelect;
 export type CampaignSection = typeof campaignSections.$inferSelect;
 export type CampaignItem = typeof campaignItems.$inferSelect;
 export type OrderItem = typeof orderItems.$inferSelect;
+export type Brand = typeof brands.$inferSelect;
+export type BrandCategory = typeof brandCategories.$inferSelect;
 export type Category = typeof categories.$inferSelect;
 export type Banner = typeof banners.$inferSelect;

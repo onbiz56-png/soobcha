@@ -12,9 +12,11 @@ export default function CampaignForm({
   categories,
   organizers,
   isAdmin,
+  brandOptions = [],
 }: {
   campaign?: Campaign;
   categories: Category[];
+  brandOptions?: { brand: { id: number; name: string }; cats: { id: number; name: string; depth: number }[] }[];
   organizers: { id: number; name: string }[];
   isAdmin: boolean;
 }) {
@@ -44,6 +46,23 @@ export default function CampaignForm({
             </select>
           </div>
         </div>
+        {brandOptions.length > 0 && (
+          <div>
+            <label className="label" htmlFor="brandRef">Раздел «Бренды»</label>
+            <select id="brandRef" name="brandRef" defaultValue={c?.brandCategoryId ? `c:${c.brandCategoryId}` : c?.brandId ? `b:${c.brandId}` : ""} className="input">
+              <option value="">Не привязывать к бренду</option>
+              {brandOptions.map(({ brand, cats }) => (
+                <optgroup key={brand.id} label={brand.name}>
+                  <option value={`b:${brand.id}`}>{brand.name} — без категории</option>
+                  {cats.map((k) => (
+                    <option key={k.id} value={`c:${k.id}`}>{optionLabel(k.name, k.depth + 1)}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <p className="hint">Закупка появится на странице бренда и в выбранной категории бренда. Если поле «Бренд» выше пустое, оно заполнится названием бренда.</p>
+          </div>
+        )}
         <div>
           <label className="label" htmlFor="shortDescription">Краткое описание</label>
           <input id="shortDescription" name="shortDescription" defaultValue={c?.shortDescription} className="input" />
