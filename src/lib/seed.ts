@@ -13,7 +13,10 @@ let seeding: Promise<void> | null = null;
 export function ensureSeed() {
   if (!seeding) {
     // run() наполняет пустую базу демо-данными, backfillCatalog() переносит старые закупки в новую модель «каталог внутри закупки»
-    seeding = run()
+    // колонка parent_id добавляется и здесь, чтобы старая база не ломалась, если `drizzle-kit push` ещё не запускали
+    seeding = db
+      .execute(sql`alter table categories add column if not exists parent_id integer references categories(id) on delete set null`)
+      .then(() => run())
       .then(() => backfillCatalog())
       .catch((e) => {
         seeding = null;

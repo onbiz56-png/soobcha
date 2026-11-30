@@ -4,9 +4,10 @@ import { notFound } from "next/navigation";
 import { getUser, isStaff } from "@/lib/auth";
 import { getCampaignBySlug } from "@/lib/campaigns";
 import { getCampaignItems, getCampaignSections } from "@/lib/catalog";
+import { pathTo } from "@/lib/category-tree";
 import { CAMPAIGN_STATUSES, DELIVERY_METHODS, type CampaignStatus } from "@/lib/constants";
 import { formatDate, priceFrom } from "@/lib/format";
-import { getFavIds } from "@/lib/queries";
+import { getCategories, getFavIds } from "@/lib/queries";
 import CampaignCatalog from "@/components/CampaignCatalog";
 import Countdown from "@/components/Countdown";
 import FavoriteButton from "@/components/FavoriteButton";
@@ -30,7 +31,8 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
   const [v, user] = await Promise.all([getCampaignBySlug(slug), getUser()]);
   if (!v || (v.c.status === "draft" && !isStaff(user))) notFound();
   const { c } = v;
-  const [favs, items, sections] = await Promise.all([getFavIds(user?.id), getCampaignItems(c.id), getCampaignSections(c.id)]);
+  const [favs, items, sections, allCats] = await Promise.all([getFavIds(user?.id), getCampaignItems(c.id), getCampaignSections(c.id), getCategories()]);
+  const catPath = pathTo(allCats, c.categoryId);
   const now = new Date().toISOString();
   const scheduled = c.status === "scheduled";
   const ended = !v.canJoin && !scheduled;
@@ -57,12 +59,12 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
       <nav className="mb-4 text-sm text-muted">
         <Link href="/catalog" className="hover:text-olive">Каталог</Link>
-        {v.category && (
-          <>
+        {catPath.map((k) => (
+          <span key={k.id}>
             {" / "}
-            <Link href={`/category/${v.category.slug}`} className="hover:text-olive">{v.category.name}</Link>
-          </>
-        )}
+            <Link href={`/category/${k.slug}`} className="hover:text-olive">{k.name}</Link>
+          </span>
+        ))}
       </nav>
       {c.status === "draft" && <p className="mb-4 rounded-xl bg-beige px-4 py-3 text-sm">Черновик — виден только сотрудникам.</p>}
 

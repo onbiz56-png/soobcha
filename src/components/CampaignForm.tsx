@@ -1,4 +1,5 @@
 import type { Campaign, Category } from "@/db/schema";
+import { flattenTree, optionLabel } from "@/lib/category-tree";
 import { saveCampaignAction } from "@/app/actions/admin";
 import { DELIVERY_METHODS, GOAL_TYPES } from "@/lib/constants";
 import ActionForm from "./ActionForm";
@@ -37,8 +38,8 @@ export default function CampaignForm({
             <label className="label" htmlFor="categoryId">Категория</label>
             <select id="categoryId" name="categoryId" defaultValue={c?.categoryId ?? ""} className="input">
               <option value="">Без категории</option>
-              {categories.map((k) => (
-                <option key={k.id} value={k.id}>{k.name}</option>
+              {flattenTree(categories).map((k) => (
+                <option key={k.id} value={k.id}>{optionLabel(k.name, k.depth)}</option>
               ))}
             </select>
           </div>

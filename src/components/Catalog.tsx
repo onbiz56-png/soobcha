@@ -1,5 +1,6 @@
 import { getUser } from "@/lib/auth";
 import { listPublicCampaigns } from "@/lib/campaigns";
+import { flattenTree, optionLabel } from "@/lib/category-tree";
 import { getCategories, getFavIds } from "@/lib/queries";
 import CampaignCard from "./CampaignCard";
 
@@ -41,8 +42,8 @@ export default async function Catalog({
             <label className="label" htmlFor="category">Категория</label>
             <select id="category" name="category" defaultValue={category ?? ""} className="input">
               <option value="">Все категории</option>
-              {cats.map((c) => (
-                <option key={c.id} value={c.slug}>{c.name}</option>
+              {flattenTree(cats).map((c) => (
+                <option key={c.id} value={c.slug}>{optionLabel(c.name, c.depth)}</option>
               ))}
             </select>
           </div>

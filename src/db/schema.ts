@@ -1,4 +1,5 @@
 import {
+  type AnyPgColumn,
   boolean,
   index,
   integer,
@@ -47,6 +48,8 @@ export const categories = pgTable("categories", {
   description: text("description").notNull().default(""),
   image: text("image").notNull().default(""),
   sortOrder: integer("sort_order").notNull().default(0),
+  /** родительская категория: так строится дерево Одежда → Спортивная одежда → … */
+  parentId: integer("parent_id").references((): AnyPgColumn => categories.id, { onDelete: "set null" }),
 });
 
 export const banners = pgTable("banners", {

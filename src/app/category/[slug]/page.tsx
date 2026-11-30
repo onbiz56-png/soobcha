@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { categories } from "@/db/schema";
+import { children as childCats, pathTo } from "@/lib/category-tree";
+import { getCategories } from "@/lib/queries";
 import Catalog, { type CatalogParams } from "@/components/Catalog";
 
 export const dynamic = "force-dynamic";
@@ -29,11 +32,29 @@ export default async function CategoryPage({
   const cat = await getCat(slug);
   if (!cat) notFound();
   const sp = await searchParams;
+  const all = await getCategories();
+  const path = pathTo(all, cat.id);
+  const subs = childCats(all, cat.id);
   return (
     <div className="container-x pt-8">
-      <p className="text-sm text-muted">Категория</p>
+      <nav className="text-sm text-muted" aria-label="Путь">
+        <Link href="/catalog" className="hover:text-olive">Каталог</Link>
+        {path.map((p, i) => (
+          <span key={p.id}>
+            {" / "}
+            {i === path.length - 1 ? <span>{p.name}</span> : <Link href={`/category/${p.slug}`} className="hover:text-olive">{p.name}</Link>}
+          </span>
+        ))}
+      </nav>
       <h1 className="text-4xl">{cat.name}</h1>
       {cat.description && <p className="mt-2 text-muted">{cat.description}</p>}
+      {subs.length > 0 && (
+        <div className="mt-4 flex flex-wrap gap-2" aria-label="Подкатегории">
+          {subs.map((x) => (
+            <Link key={x.id} href={`/category/${x.slug}`} className="badge badge-outline hover:border-olive">{x.name}</Link>
+          ))}
+        </div>
+      )}
       <Catalog params={sp} fixedCategory={slug} action={`/category/${slug}`} />
     </div>
   );

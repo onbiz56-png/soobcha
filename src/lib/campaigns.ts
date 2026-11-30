@@ -12,6 +12,7 @@ import {
   type OrderStatus,
 } from "./constants";
 import { getItemSummaries, type ItemSummary } from "./catalog";
+import { descendantIds } from "./category-tree";
 import { formatMoney, formatNumber, plural } from "./format";
 import { audit, notifyMany, notifyUser, notifyAdmins } from "./notify";
 
@@ -125,7 +126,12 @@ export async function listPublicCampaigns(f: CatalogFilters = {}): Promise<Campa
   else if (st === "closed") conds.push(inArray(campaigns.status, ["supplier", "in_transit", "ready", "completed"]));
   else conds.push(inArray(campaigns.status, ["scheduled", "open", "goal_reached"]));
   conds.push(sql`${campaigns.archivedAt} is null`);
-  if (f.category) conds.push(eq(categories.slug, f.category));
+  if (f.category) {
+    // закупки выбранной категории и всех её подкатегорий
+    const all = await db.select().from(categories);
+    const cat = all.find((c) => c.slug === f.category);
+    conds.push(cat ? inArray(campaigns.categoryId, descendantIds(all, cat.id)) : sql`false`);
+  }
   if (f.q) {
     const like = `%${f.q.replace(/[%_]/g, "")}%`;
     conds.push(
