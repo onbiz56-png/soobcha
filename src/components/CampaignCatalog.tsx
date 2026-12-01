@@ -32,7 +32,7 @@ export default function CampaignCatalog({ slug, items, sections, canJoin }: { sl
               </div>
               <div className="flex flex-1 flex-col p-4">
                 <h3 className="text-base leading-snug">{it.title}</h3>
-                {it.description && <p className="mt-1 line-clamp-3 text-sm text-muted">{it.description}</p>}
+                {it.description && <p className="mt-1 line-clamp-5 whitespace-pre-line text-sm text-muted">{it.description}</p>}
                 {it.variants.length > 0 && (
                   <p className="mt-2 text-xs text-muted">
                     {it.variantLabel}: {it.variants.join(", ")}

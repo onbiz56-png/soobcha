@@ -42,7 +42,7 @@ export default function CampaignCard({
         <h3 className="mt-1 text-lg leading-snug">
           <Link href={`/campaigns/${c.slug}`}>{c.title}</Link>
         </h3>
-        <p className="mt-1 line-clamp-2 text-sm text-muted">{c.shortDescription}</p>
+        <p className="mt-1 line-clamp-2 whitespace-pre-line text-sm text-muted">{c.shortDescription}</p>
         <div className="mt-3 flex flex-wrap items-baseline gap-x-2">
           {v.items.count > 0 && <span className="text-xl font-semibold">{priceFrom(v.items.min, v.items.max)}</span>}
           {v.items.count > 1 && (

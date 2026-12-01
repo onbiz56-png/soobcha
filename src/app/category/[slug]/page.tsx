@@ -47,7 +47,7 @@ export default async function CategoryPage({
         ))}
       </nav>
       <h1 className="text-4xl">{cat.name}</h1>
-      {cat.description && <p className="mt-2 text-muted">{cat.description}</p>}
+      {cat.description && <p className="mt-2 whitespace-pre-line text-muted">{cat.description}</p>}
       {subs.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-2" aria-label="Подкатегории">
           {subs.map((x) => (

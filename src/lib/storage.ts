@@ -2,7 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 /**
@@ -109,4 +109,54 @@ export async function createDirectUpload(type: string): Promise<{ uploadUrl: str
     { expiresIn: 300 },
   );
   return { uploadUrl, url: publicUrl(key) };
+}
+
+const HINTS: Record<string, string> = {
+  AccessDenied: "У ключа нет прав на запись в бакет. Назначьте сервисному аккаунту роль storage.editor на этот бакет или каталог.",
+  InvalidAccessKeyId: "Идентификатор ключа неверный или ключ удалён. Создайте новый статический ключ и обновите YC_S3_ACCESS_KEY_ID.",
+  SignatureDoesNotMatch: "Секретный ключ не подходит к идентификатору. Проверьте YC_S3_SECRET_ACCESS_KEY (без пробелов и кавычек).",
+  NoSuchBucket: "Бакета с таким именем нет. Проверьте YC_S3_BUCKET.",
+  CredentialsProviderError: "Ключи не заданы.",
+};
+
+/** Самопроверка хранилища: пробная запись файла в бакет и проверка публичного чтения */
+export async function diagnoseStorage() {
+  const out: Record<string, unknown> = {
+    vercel: !!process.env.VERCEL,
+    env: {
+      YC_S3_ACCESS_KEY_ID: !!process.env.YC_S3_ACCESS_KEY_ID,
+      YC_S3_SECRET_ACCESS_KEY: !!process.env.YC_S3_SECRET_ACCESS_KEY,
+      YC_S3_BUCKET: process.env.YC_S3_BUCKET ? "задан" : false,
+    },
+  };
+  if (!isStorageConfigured()) {
+    out.result = "ОШИБКА: не заданы переменные YC_S3_* (или сайт не пересобран после их добавления)";
+    return out;
+  }
+  const bucket = process.env.YC_S3_BUCKET!;
+  const key = `uploads/_diagnose-${Date.now()}.txt`;
+  try {
+    await s3().send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: "ok", ContentType: "text/plain" }));
+    out.write = "OK: файл записан в бакет";
+  } catch (e) {
+    const name = e instanceof Error ? e.name : "unknown";
+    out.write = `ОШИБКА записи: ${name}`;
+    out.hint = HINTS[name] ?? (e instanceof Error ? e.message : "Неизвестная ошибка");
+    out.result = "Загрузка не работает: сервер не может записать файл в облако";
+    return out;
+  }
+  try {
+    const res = await fetch(publicUrl(key), { cache: "no-store" });
+    out.publicRead = res.ok ? "OK: файл открывается по публичной ссылке" : `ОШИБКА: публичная ссылка отвечает ${res.status}`;
+    if (!res.ok) out.hint = "Бакет не открыт на чтение. В Яндекс Облаке у бакета включите «Доступ на чтение объектов: Публичный».";
+    out.result = res.ok ? "Хранилище работает. Если фото не грузится в браузере, причина, скорее всего, в CORS бакета." : "Запись работает, но фото не будут открываться на сайте";
+  } catch {
+    out.publicRead = "не удалось проверить";
+  }
+  try {
+    await s3().send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+  } catch {
+    // пробный файл остаётся в бакете — не страшно
+  }
+  return out;
 }

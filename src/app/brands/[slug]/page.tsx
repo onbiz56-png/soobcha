@@ -62,7 +62,7 @@ export default async function BrandPage({
           {selected && <p className="text-sm text-muted">{brand.name}</p>}
         </div>
       </div>
-      {!selected && brand.description && <p className="mt-3 max-w-3xl text-muted">{brand.description}</p>}
+      {!selected && brand.description && <p className="mt-3 max-w-3xl whitespace-pre-line text-muted">{brand.description}</p>}
 
       {subs.length > 0 && (
         <div className="mt-5 flex flex-wrap gap-2" aria-label="Категории">

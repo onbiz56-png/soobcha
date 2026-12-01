@@ -11,6 +11,7 @@ import { formatDate, priceFrom } from "@/lib/format";
 import { getCategories, getFavIds } from "@/lib/queries";
 import CampaignCatalog from "@/components/CampaignCatalog";
 import Countdown from "@/components/Countdown";
+import RichText from "@/components/RichText";
 import FavoriteButton from "@/components/FavoriteButton";
 import Gallery from "@/components/Gallery";
 import ProgressBar from "@/components/ProgressBar";
@@ -90,7 +91,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
             {c.brand && <span className="text-sm text-muted">{c.brand}</span>}
           </div>
           <h1 className="mt-3 text-3xl leading-tight md:text-4xl">{c.title}</h1>
-          <p className="mt-2 text-muted">{c.shortDescription}</p>
+          <RichText text={c.shortDescription} className="mt-2 text-muted" />
 
           {v.items.count > 0 && (
             <>
@@ -157,11 +158,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
         <div className="space-y-10">
           <section>
             <h2 className="text-2xl">Описание</h2>
-            <div className="prose-text mt-4">
-              {c.description.split(/\n{2,}/).map((p, i) => (
-                <p key={i}>{p}</p>
-              ))}
-            </div>
+            <RichText text={c.description} className="mt-4" />
           </section>
           {c.specs.length > 0 && (
             <section>
@@ -183,7 +180,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
                 {c.faq.map((f) => (
                   <details key={f.q} className="py-4">
                     <summary className="flex justify-between gap-4 font-semibold">{f.q}<span className="text-olive">+</span></summary>
-                    <p className="mt-2 text-sm text-muted">{f.a}</p>
+                    <RichText text={f.a} compact className="mt-2 text-sm text-muted" />
                   </details>
                 ))}
               </div>
@@ -195,17 +192,17 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
             <h3 className="text-lg">Условия</h3>
             <ul className="mt-3 space-y-3 text-sm">
               <li><span className="text-muted">Способы получения: </span>{c.deliveryMethods.map((m) => DELIVERY_METHODS[m as keyof typeof DELIVERY_METHODS] ?? m).join(", ")}</li>
-              {c.deliveryInfo && <li><span className="text-muted">Доставка: </span>{c.deliveryInfo}</li>}
+              {c.deliveryInfo && <li><span className="text-muted">Доставка:</span><RichText text={c.deliveryInfo} compact className="mt-1" /></li>}
               {c.estimatedDelivery && <li><span className="text-muted">Ориентировочные сроки: </span>{c.estimatedDelivery}</li>}
               <li><span className="text-muted">Оплата: </span>после набора цели закупки — по реквизитам, которые придут в личный кабинет и мессенджер.</li>
-              {c.refundRules && <li><span className="text-muted">Отмена и возврат: </span>{c.refundRules}</li>}
+              {c.refundRules && <li><span className="text-muted">Отмена и возврат:</span><RichText text={c.refundRules} compact className="mt-1" /></li>}
               {!c.closeOnGoal && <li><span className="text-muted">Приём заказов: </span>продолжается до окончания срока, даже если цель набрана.</li>}
             </ul>
           </section>
           {c.supplierInfo && (
             <section className="card p-5">
               <h3 className="text-lg">Об организаторе и поставщике</h3>
-              <p className="mt-3 text-sm text-muted">{c.supplierInfo}</p>
+              <RichText text={c.supplierInfo} compact className="mt-3 text-sm text-muted" />
             </section>
           )}
         </aside>

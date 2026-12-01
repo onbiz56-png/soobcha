@@ -20,7 +20,7 @@ export default async function BrandsPage() {
               {b.logo ? <img src={b.logo} alt={b.name} loading="lazy" className="h-full w-full object-contain p-2" /> : <span className="serif text-3xl">{b.name[0]}</span>}
             </div>
             <h2 className="mt-4 text-xl">{b.name}</h2>
-            {b.description && <p className="mt-1 line-clamp-2 text-sm text-muted">{b.description}</p>}
+            {b.description && <p className="mt-1 line-clamp-2 whitespace-pre-line text-sm text-muted">{b.description}</p>}
             <p className="mt-3 text-xs text-muted">
               {b.campaigns > 0 ? `${b.campaigns} ${plural(b.campaigns, "закупка", "закупки", "закупок")}` : "Закупок пока нет"}
             </p>
