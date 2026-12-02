@@ -6,19 +6,34 @@ const MAX_SIDE = 2000;
 const MAX_SERVER = 4 * 1024 * 1024; // лимит Vercel на запрос к серверу — запасной путь
 export const MAX_PHOTOS = 9;
 
-/** Уменьшает большие фото в браузере: быстрее загрузка и меньше места в облаке */
+/** Рисует картинку на canvas с заданным размером и качеством. JPEG — единственный формат, который одинаково сохраняют все браузеры, включая Safari на iPhone (WebP он не умеет) */
+async function render(bmp: ImageBitmap, maxSide: number, quality: number): Promise<Blob | null> {
+  const k = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bmp.width * k);
+  canvas.height = Math.round(bmp.height * k);
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#fff"; // у JPEG нет прозрачности
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  return new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", quality));
+}
+
+/**
+ * Уменьшает фото в браузере: быстрее загрузка, меньше места в облаке.
+ * Крупные файлы сжимаются до размера, который проходит и через сервер (запасной путь без CORS).
+ */
 async function shrink(file: File): Promise<File> {
   if (file.type === "image/gif" || file.size < 1_000_000) return file;
   try {
     const bmp = await createImageBitmap(file);
-    const k = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(bmp.width * k);
-    canvas.height = Math.round(bmp.height * k);
-    canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/webp", 0.85));
-    if (!blob || blob.size >= file.size) return file;
-    return new File([blob], file.name.replace(/\.\w+$/, "") + ".webp", { type: "image/webp" });
+    let blob: Blob | null = null;
+    for (const [side, q] of [[MAX_SIDE, 0.85], [1600, 0.78], [1200, 0.7], [900, 0.6]] as const) {
+      blob = await render(bmp, side, q);
+      if (blob && blob.type === "image/jpeg" && blob.size <= MAX_SERVER - 300_000) break;
+    }
+    if (!blob || blob.type !== "image/jpeg" || blob.size >= file.size) return file;
+    return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
   } catch {
     return file;
   }
@@ -51,7 +66,7 @@ async function uploadOne(file: File): Promise<string> {
   const fd = new FormData();
   fd.append("file", f);
   const res = await fetch("/api/upload", { method: "POST", body: fd });
-  const j = await res.json().catch(() => ({ error: "Ошибка загрузки" }));
+  const j = await res.json().catch(() => ({ error: res.status === 413 ? "Файл слишком большой для загрузки через сервер" : `Ошибка загрузки (код ${res.status})` }));
   if (!res.ok) throw new Error(`${j.error ?? "Ошибка загрузки"}${directFail ? ` (прямая загрузка: ${directFail})` : ""}`);
   return j.url as string;
 }
