@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { getUser, isStaff } from "@/lib/auth";
 import { getCampaignBySlug } from "@/lib/campaigns";
 import { getBrandContext } from "@/lib/brands";
-import { getCampaignItems, getCampaignSections } from "@/lib/catalog";
+import { getCampaignItems, getCampaignSections, getDefaultCampaignTerms, resolveCampaignTerms } from "@/lib/catalog";
 import { pathTo } from "@/lib/category-tree";
 import { CAMPAIGN_STATUSES, DELIVERY_METHODS, type CampaignStatus } from "@/lib/constants";
 import { formatDate, priceFrom } from "@/lib/format";
@@ -22,9 +22,9 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const v = await getCampaignBySlug((await params).slug);
   if (!v || v.c.status === "draft") return {};
   return {
-    title: v.c.title,
+    title: v.displayTitle,
     description: v.c.shortDescription || v.c.description.slice(0, 160),
-    openGraph: { title: v.c.title, images: v.c.images[0] ? [v.c.images[0]] : undefined },
+    openGraph: { title: v.displayTitle, images: v.c.images[0] ? [v.c.images[0]] : undefined },
   };
 }
 
@@ -33,7 +33,18 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
   const [v, user] = await Promise.all([getCampaignBySlug(slug), getUser()]);
   if (!v || (v.c.status === "draft" && !isStaff(user))) notFound();
   const { c } = v;
-  const [favs, items, sections, allCats, brandCtx] = await Promise.all([getFavIds(user?.id), getCampaignItems(c.id), getCampaignSections(c.id), getCategories(), getBrandContext(c.brandId, c.brandCategoryId)]);
+  const [favs, items, sections, allCats, brandCtx, defaultTerms] = await Promise.all([
+    getFavIds(user?.id),
+    getCampaignItems(c.id),
+    getCampaignSections(c.id),
+    getCategories(),
+    getBrandContext(c.brandId, c.brandCategoryId),
+    getDefaultCampaignTerms(),
+  ]);
+
+  // П. 3: Итоговые условия (индивидуальные или общие из настроек)
+  const terms = resolveCampaignTerms(c, defaultTerms);
+
   const catPath = pathTo(allCats, c.categoryId);
   const now = new Date().toISOString();
   const scheduled = c.status === "scheduled";
@@ -42,7 +53,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "Product",
-    name: c.title,
+    name: v.displayTitle,
     image: c.images,
     description: c.shortDescription,
     brand: c.brand ? { "@type": "Brand", name: c.brand } : undefined,
@@ -83,14 +94,14 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
       {c.status === "draft" && <p className="mb-4 rounded-xl bg-beige px-4 py-3 text-sm">Черновик — виден только сотрудникам.</p>}
 
       <div className="grid gap-8 lg:grid-cols-[1.2fr_1fr] lg:gap-12">
-        <Gallery images={c.images} alt={c.title} />
+        <Gallery images={c.images} alt={v.displayTitle} />
 
         <div>
           <div className="flex items-center gap-2">
             <span className="badge badge-olive">{v.pendingDecision ? "Сбор завершён" : CAMPAIGN_STATUSES[c.status as CampaignStatus]}</span>
             {c.brand && <span className="text-sm text-muted">{c.brand}</span>}
           </div>
-          <h1 className="mt-3 text-3xl leading-tight md:text-4xl">{c.title}</h1>
+          <h1 className="mt-3 text-3xl leading-tight md:text-4xl">{v.displayTitle}</h1>
           <RichText text={c.shortDescription} className="mt-2 text-muted" />
 
           {v.items.count > 0 && (
@@ -156,10 +167,12 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
 
       <div className="mt-12 grid gap-10 lg:grid-cols-[1.2fr_1fr] lg:gap-12">
         <div className="space-y-10">
-          <section>
-            <h2 className="text-2xl">Описание</h2>
-            <RichText text={c.description} className="mt-4" />
-          </section>
+          {c.description && (
+            <section>
+              <h2 className="text-2xl">Описание</h2>
+              <RichText text={c.description} className="mt-4" />
+            </section>
+          )}
           {c.specs.length > 0 && (
             <section>
               <h2 className="text-2xl">Характеристики</h2>
@@ -173,11 +186,11 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
               </dl>
             </section>
           )}
-          {c.faq.length > 0 && (
+          {terms.faq.length > 0 && (
             <section>
               <h2 className="text-2xl">Частые вопросы</h2>
               <div className="mt-4 divide-y divide-line border-y border-line">
-                {c.faq.map((f) => (
+                {terms.faq.map((f) => (
                   <details key={f.q} className="py-4">
                     <summary className="flex justify-between gap-4 font-semibold">{f.q}<span className="text-olive">+</span></summary>
                     <RichText text={f.a} compact className="mt-2 text-sm text-muted" />
@@ -191,18 +204,42 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
           <section className="card p-5">
             <h3 className="text-lg">Условия</h3>
             <ul className="mt-3 space-y-3 text-sm">
-              <li><span className="text-muted">Способы получения: </span>{c.deliveryMethods.map((m) => DELIVERY_METHODS[m as keyof typeof DELIVERY_METHODS] ?? m).join(", ")}</li>
-              {c.deliveryInfo && <li><span className="text-muted">Доставка:</span><RichText text={c.deliveryInfo} compact className="mt-1" /></li>}
-              {c.estimatedDelivery && <li><span className="text-muted">Ориентировочные сроки: </span>{c.estimatedDelivery}</li>}
-              <li><span className="text-muted">Оплата: </span>после набора цели закупки — по реквизитам, которые придут в личный кабинет и мессенджер.</li>
-              {c.refundRules && <li><span className="text-muted">Отмена и возврат:</span><RichText text={c.refundRules} compact className="mt-1" /></li>}
-              {!c.closeOnGoal && <li><span className="text-muted">Приём заказов: </span>продолжается до окончания срока, даже если цель набрана.</li>}
+              <li>
+                <span className="text-muted">Способы получения: </span>
+                {terms.deliveryMethods.map((m) => DELIVERY_METHODS[m as keyof typeof DELIVERY_METHODS] ?? m).join(", ")}
+              </li>
+              {terms.deliveryInfo && (
+                <li>
+                  <span className="text-muted">Доставка:</span>
+                  <RichText text={terms.deliveryInfo} compact className="mt-1" />
+                </li>
+              )}
+              {terms.estimatedDelivery && (
+                <li>
+                  <span className="text-muted">Ориентировочные сроки: </span>
+                  {terms.estimatedDelivery}
+                </li>
+              )}
+              <li>
+                <span className="text-muted">Оплата: </span>после набора цели закупки — по реквизитам, которые придут в личный кабинет и мессенджер.
+              </li>
+              {terms.refundRules && (
+                <li>
+                  <span className="text-muted">Отмена и возврат:</span>
+                  <RichText text={terms.refundRules} compact className="mt-1" />
+                </li>
+              )}
+              {!c.closeOnGoal && (
+                <li>
+                  <span className="text-muted">Приём заказов: </span>продолжается до окончания срока, даже если цель набрана.
+                </li>
+              )}
             </ul>
           </section>
-          {c.supplierInfo && (
+          {terms.supplierInfo && (
             <section className="card p-5">
               <h3 className="text-lg">Об организаторе и поставщике</h3>
-              <RichText text={c.supplierInfo} compact className="mt-3 text-sm text-muted" />
+              <RichText text={terms.supplierInfo} compact className="mt-3 text-sm text-muted" />
             </section>
           )}
         </aside>
