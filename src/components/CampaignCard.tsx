@@ -26,7 +26,7 @@ export default function CampaignCard({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={c.images[0] || "/images/hero-mobile.jpg"}
-          alt={c.title}
+          alt={v.displayTitle}
           loading="lazy"
           className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
         />
@@ -40,13 +40,15 @@ export default function CampaignCard({
       <div className="flex flex-1 flex-col p-4">
         {v.category && <p className="text-xs uppercase tracking-wider text-muted">{v.category.name}</p>}
         <h3 className="mt-1 text-lg leading-snug">
-          <Link href={`/campaigns/${c.slug}`}>{c.title}</Link>
+          <Link href={`/campaigns/${c.slug}`}>{v.displayTitle}</Link>
         </h3>
         <p className="mt-1 line-clamp-2 whitespace-pre-line text-sm text-muted">{c.shortDescription}</p>
         <div className="mt-3 flex flex-wrap items-baseline gap-x-2">
           {v.items.count > 0 && <span className="text-xl font-semibold">{priceFrom(v.items.min, v.items.max)}</span>}
           {v.items.count > 1 && (
-            <span className="text-sm text-muted">{v.items.count} {plural(v.items.count, "товар", "товара", "товаров")} в каталоге</span>
+            <span className="text-sm text-muted">
+              {v.items.count} {plural(v.items.count, "товар", "товара", "товаров")} в каталоге
+            </span>
           )}
         </div>
         {!scheduled && (
