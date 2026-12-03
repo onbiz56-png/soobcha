@@ -33,7 +33,6 @@ export default async function Catalog({
 
   return (
     <div className="mt-5 space-y-5">
-      {/* П. 8: Сверху категории листаются пальцем или прокруткой мыши */}
       {!fixedCategory && flatCats.length > 0 && (
         <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2 md:mx-0 md:px-0" aria-label="Категории">
           <Link
@@ -65,7 +64,6 @@ export default async function Catalog({
         </div>
       )}
 
-      {/* П. 7 и П. 8: Компактный однострочный фильтр (только название, категория и сортировка; цена от и до убрана) */}
       <form action={action} className="card flex flex-wrap items-center gap-3 p-3">
         <input
           id="q"
@@ -109,11 +107,10 @@ export default async function Catalog({
         <button className="btn btn-primary !min-h-10 !px-5 text-sm">Найти</button>
       </form>
 
-      {/* П. 8: Закупки отображаем по 3 в ряд */}
       <div>
         <p className="mb-3 text-xs text-muted">Найдено закупок: {views.length}</p>
         {views.length ? (
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid-cards-3">
             {views.map((v) => (
               <CampaignCard key={v.c.id} v={v} serverNow={now} isFav={favs.has(v.c.id)} loggedIn={!!user} />
             ))}
