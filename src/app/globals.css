@@ -39,6 +39,22 @@ h1, h2, h3, .serif {
   .container-x { padding-inline: 2rem; }
 }
 
+.grid-cards-3 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+}
+@media (min-width: 600px) {
+  .grid-cards-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 900px) {
+  .grid-cards-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
