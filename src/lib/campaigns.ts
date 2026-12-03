@@ -141,11 +141,12 @@ export async function listPublicCampaigns(f: CatalogFilters = {}): Promise<Campa
 
   conds.push(sql`${campaigns.archivedAt} is null`);
 
-  // П.6: Брендовые закупки отображаются ТОЛЬКО в разделе брендов (когда передан brandId)
+  // Брендовые закупки отображаются ТОЛЬКО в разделе брендов (когда передан brandId)
   if (f.brandId) {
     conds.push(eq(campaigns.brandId, f.brandId));
   } else {
     conds.push(isNull(campaigns.brandId));
+    conds.push(sql`trim(coalesce(${campaigns.brand}, '')) = ''`);
   }
 
   if (f.category) {
@@ -347,7 +348,6 @@ export async function joinCampaign(input: JoinInput): Promise<{ error: string } 
       let variant = "";
       let unitPrice = item.price;
 
-      // Поддержка как variantConfigs (цвета с фото и опциональной ценой), так и старого списка variants
       const configs = item.variantConfigs?.length
         ? item.variantConfigs
         : item.variants.map((name) => ({ name, images: [], price: null }));
