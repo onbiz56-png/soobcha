@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { placeOrderAction } from "@/app/actions/user";
 import { DELIVERY_METHODS } from "@/lib/constants";
 import { formatMoney } from "@/lib/format";
@@ -18,12 +19,21 @@ export type CheckoutItem = {
   variants: string[];
 };
 
+type CartEntry = {
+  key: string;
+  itemId: number;
+  title: string;
+  variant: string;
+  price: number;
+  qty: number;
+  image: string | null;
+};
+
 type Props = {
   campaignId: number;
   slug: string;
   items: CheckoutItem[];
   sections: { id: number; name: string }[];
-  /** товар, с которого покупатель пришёл из каталога закупки */
   focusItemId?: number;
   deliveryMethods: string[];
   userName: string;
@@ -34,169 +44,265 @@ type Props = {
 const MAX_QTY = 99;
 const keyOf = (itemId: number, vi: number) => `${itemId}__${vi}`;
 
-function Stepper({ value, onChange, label }: { value: number; onChange: (n: number) => void; label: string }) {
-  return (
-    <div className="flex items-center gap-1.5">
-      <button type="button" aria-label={`Меньше: ${label}`} className="btn btn-outline !min-h-10 !w-10 !px-0" onClick={() => onChange(Math.max(0, value - 1))}>−</button>
-      <input
-        aria-label={`Количество: ${label}`}
-        type="number"
-        min={0}
-        max={MAX_QTY}
-        value={value}
-        onChange={(e) => onChange(Math.min(MAX_QTY, Math.max(0, Math.floor(Number(e.target.value)) || 0)))}
-        className="input !min-h-10 !w-16 !px-2 text-center"
-      />
-      <button type="button" aria-label={`Больше: ${label}`} className="btn btn-outline !min-h-10 !w-10 !px-0" onClick={() => onChange(Math.min(MAX_QTY, value + 1))}>+</button>
-    </div>
-  );
-}
-
 export default function CheckoutForm(p: Props) {
-  // количество по ключу «товар__вариант»; у товара без вариантов индекс варианта = -1
-  const [qty, setQty] = useState<Record<string, number>>(() => {
-    const f = p.items.find((i) => i.id === p.focusItemId);
-    return f && !f.variants.length ? { [keyOf(f.id, -1)]: 1 } : {};
-  });
+  const storageKey = `soobcha_cart_${p.slug}`;
+  const [loaded, setLoaded] = useState(false);
+  const [cart, setCart] = useState<CartEntry[]>([]);
   const [method, setMethod] = useState(p.deliveryMethods[0] ?? "pickup");
   const [address, setAddress] = useState("");
-  const set = (k: string, n: number) => setQty((prev) => ({ ...prev, [k]: n }));
 
-  const known = new Set(p.sections.map((x) => x.id));
-  const groups: { id: number | null; name: string; items: CheckoutItem[] }[] = p.sections
-    .map((x) => ({ id: x.id as number | null, name: x.name, items: p.items.filter((i) => i.sectionId === x.id) }))
-    .filter((g) => g.items.length);
-  const rest = p.items.filter((i) => i.sectionId == null || !known.has(i.sectionId));
-  if (rest.length) groups.push({ id: null, name: "Другое", items: rest });
+  useEffect(() => {
+    let initial: CartEntry[] = [];
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          initial = parsed.filter(
+            (entry) =>
+              entry &&
+              typeof entry.itemId === "number" &&
+              typeof entry.qty === "number" &&
+              entry.qty > 0 &&
+              p.items.some((it) => it.id === entry.itemId),
+          );
+        }
+      }
+    } catch {
+      // игнорируем ошибки localStorage
+    }
 
-  let total = 0;
-  let units = 0;
-  const selected: { k: string; q: number }[] = [];
-  for (const it of p.items) {
-    const slots = it.variants.length ? it.variants.map((_, vi) => vi) : [-1];
-    for (const vi of slots) {
-      const k = keyOf(it.id, vi);
-      const q = qty[k] ?? 0;
-      if (q > 0) {
-        total += it.price * q;
-        units += q;
-        selected.push({ k, q });
+    if (!initial.length && p.focusItemId) {
+      const focused = p.items.find((i) => i.id === p.focusItemId);
+      if (focused) {
+        const firstVariant = focused.variants[0] ?? "";
+        initial = [
+          {
+            key: `${focused.id}::${firstVariant}`,
+            itemId: focused.id,
+            title: focused.title,
+            variant: firstVariant,
+            price: focused.price,
+            qty: 1,
+            image: focused.image,
+          },
+        ];
       }
     }
+
+    setCart(initial);
+    setLoaded(true);
+  }, [storageKey, p.items, p.focusItemId]);
+
+  function updateCart(next: CartEntry[]) {
+    setCart(next);
+    try {
+      if (next.length) {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } else {
+        localStorage.removeItem(storageKey);
+      }
+    } catch {
+      // игнорируем
+    }
   }
-  return (
-    <ActionForm
-      action={placeOrderAction}
-      submit={units ? `Подтвердить участие · ${formatMoney(total)}` : "Выберите товары"}
-      submitClass="btn btn-primary w-full"
-    >
-      <input type="hidden" name="campaignId" value={p.campaignId} />
-      <input type="hidden" name="slug" value={p.slug} />
-      {selected.map(({ k, q }) => (
-        <input key={k} type="hidden" name={`qty__${k}`} value={q} />
-      ))}
 
-      <section className="card space-y-4 p-5">
-        <h2 className="text-xl">1. Товары закупки</h2>
-        <p className="text-sm text-muted">Укажите количество нужных позиций — можно выбрать несколько товаров в один заказ.</p>
-        <div className="space-y-3">
-          {groups.map((g) => (
-            <div key={g.id ?? "none"} className="space-y-3">
-              {groups.length > 1 && <h3 className="pt-1 text-base font-semibold">{g.name}</h3>}
-          {g.items.map((it) => (
-            <div key={it.id} id={`item-${it.id}`} className={`rounded-xl border p-3 ${it.id === p.focusItemId ? "border-olive bg-beige/40" : "border-line"}`}>
-              <div className="flex gap-3">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                {it.image && <img src={it.image} alt="" className="h-16 w-16 shrink-0 rounded-lg object-cover" />}
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium leading-snug">{it.title}</p>
-                  <p className="mt-0.5 text-sm">
-                    <span className="font-semibold">{formatMoney(it.price)}</span>
-                    {it.retailPrice && it.retailPrice > it.price && <span className="ml-2 text-muted line-through">{formatMoney(it.retailPrice)}</span>}
-                  </p>
-                </div>
-                {!it.variants.length && <Stepper value={qty[keyOf(it.id, -1)] ?? 0} onChange={(n) => set(keyOf(it.id, -1), n)} label={it.title} />}
-              </div>
-              {it.variants.length > 0 && (
-                <div className="mt-3 divide-y divide-line border-t border-line">
-                  <p className="pt-2 text-xs text-muted">{it.variantLabel}</p>
-                  {it.variants.map((v, vi) => (
-                    <div key={v} className="flex items-center justify-between gap-3 py-2">
-                      <span className="text-sm">{v}</span>
-                      <Stepper value={qty[keyOf(it.id, vi)] ?? 0} onChange={(n) => set(keyOf(it.id, vi), n)} label={`${it.title}, ${v}`} />
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-            </div>
-          ))}
-        </div>
-        <div className="flex items-center justify-between border-t border-line pt-3 text-sm">
-          <span className="text-muted">Выбрано: {units} шт.</span>
-          <span className="text-base font-semibold">{formatMoney(total)}</span>
-        </div>
-      </section>
+  function changeQty(key: string, delta: number) {
+    const next = cart
+      .map((entry) =>
+        entry.key === key
+          ? { ...entry, qty: Math.min(MAX_QTY, Math.max(0, entry.qty + delta)) }
+          : entry,
+      )
+      .filter((entry) => entry.qty > 0);
+    updateCart(next);
+  }
 
-      <section className="card space-y-4 p-5">
-        <h2 className="text-xl">2. Получение</h2>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {p.deliveryMethods.map((m) => (
-            <label key={m} className={`flex cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-sm ${method === m ? "border-olive bg-beige/60" : "border-line"}`}>
-              <input type="radio" name="deliveryMethod" value={m} checked={method === m} onChange={() => setMethod(m)} className="accent-[#73765d]" />
-              {DELIVERY_METHODS[m as keyof typeof DELIVERY_METHODS] ?? m}
-            </label>
-          ))}
-        </div>
-        {method !== "pickup" && (
-          <div>
-            <label className="label" htmlFor="deliveryAddress">Адрес или пункт выдачи</label>
-            {p.addresses.length > 0 && (
-              <select className="input mb-2" value="" onChange={(e) => setAddress(e.target.value)} aria-label="Сохранённые адреса">
-                <option value="">Выбрать из сохранённых…</option>
-                {p.addresses.map((a) => (
-                  <option key={a.id} value={a.value}>{a.label} — {a.value}</option>
-                ))}
-              </select>
-            )}
-            <textarea id="deliveryAddress" name="deliveryAddress" value={address} onChange={(e) => setAddress(e.target.value)} className="input" placeholder="Город, улица, дом / название пункта выдачи" />
-            <p className="hint">Стоимость доставки до вас оплачивается отдельно и сообщается организатором.</p>
-          </div>
-        )}
-        {method === "pickup" && <p className="text-sm text-muted">Адрес самовывоза пришлём в уведомлении, когда заказ будет готов.</p>}
-      </section>
+  function handleFormSubmit() {
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+      // игнорируем
+    }
+  }
 
-      <section className="card space-y-4 p-5">
-        <h2 className="text-xl">3. Контакты</h2>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className="label" htmlFor="contactName">Имя получателя</label>
-            <input id="contactName" name="contactName" defaultValue={p.userName} required className="input" />
-          </div>
-          <div>
-            <label className="label" htmlFor="contactPhone">Телефон</label>
-            <input id="contactPhone" name="contactPhone" type="tel" defaultValue={p.userPhone} required className="input" />
-          </div>
-        </div>
-        <div>
-          <label className="label" htmlFor="comment">Комментарий</label>
-          <textarea id="comment" name="comment" className="input" placeholder="Необязательно" />
-        </div>
-      </section>
+  // Переводим позиции корзины в формат qty__${itemId}__${variantIndex}, который ждёт сервер
+  const qtyBySlot = new Map<string, number>();
+  let total = 0;
+  let units = 0;
 
-      <div className="card space-y-3 p-5 text-sm">
-        <p>
-          <strong>Деньги сейчас не списываются.</strong> Когда закупка наберёт цель, мы пришлём реквизиты для оплаты. Если цель не будет набрана — заказ отменится без оплаты.
-        </p>
-        <label className="flex items-start gap-3">
-          <input type="checkbox" name="terms" className="mt-1 h-4 w-4 accent-[#73765d]" />
-          <span>
-            Я согласен(на) с условиями закупки, <a href="/offer" target="_blank" className="text-olive underline">офертой</a> и{" "}
-            <a href="/privacy" target="_blank" className="text-olive underline">политикой обработки персональных данных</a>.
-          </span>
-        </label>
+  for (const entry of cart) {
+    const item = p.items.find((i) => i.id === entry.itemId);
+    if (!item) continue;
+
+    let vi = -1;
+    if (item.variants.length > 0) {
+      const foundIdx = item.variants.findIndex((v) => v === entry.variant);
+      vi = foundIdx >= 0 ? foundIdx : 0;
+    }
+
+    const slotKey = keyOf(item.id, vi);
+    qtyBySlot.set(slotKey, (qtyBySlot.get(slotKey) ?? 0) + entry.qty);
+    total += entry.price * entry.qty;
+    units += entry.qty;
+  }
+
+  const selectedSlots = Array.from(qtyBySlot.entries()).map(([k, q]) => ({ k, q }));
+
+  if (!loaded) {
+    return (
+      <div className="card p-6 text-sm text-muted">
+        Загружаем выбранные товары…
       </div>
-    </ActionForm>
+    );
+  }
+
+  if (!cart.length) {
+    return (
+      <div className="card space-y-4 p-6">
+        <h2 className="text-xl">В корзине пока нет товаров</h2>
+        <p className="text-sm text-muted">
+          Вернитесь на страницу закупки, нажмите на нужный товар, выберите количество и добавьте его в корзину.
+        </p>
+        <Link href={`/campaigns/${p.slug}#catalog`} className="btn btn-primary">
+          ← Выбрать товары в закупке
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div onSubmitCapture={handleFormSubmit}>
+      <ActionForm
+        action={placeOrderAction}
+        submit={`Подтвердить участие · ${formatMoney(total)}`}
+        submitClass="btn btn-primary w-full"
+      >
+        <input type="hidden" name="campaignId" value={p.campaignId} />
+        <input type="hidden" name="slug" value={p.slug} />
+        {selectedSlots.map(({ k, q }) => (
+          <input key={k} type="hidden" name={`qty__${k}`} value={q} />
+        ))}
+
+        <section className="card space-y-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl">1. Ваш заказ ({units} шт.)</h2>
+            <Link href={`/campaigns/${p.slug}#catalog`} className="text-sm font-medium text-olive hover:underline">
+              + Добавить ещё товары
+            </Link>
+          </div>
+
+          <div className="divide-y divide-line">
+            {cart.map((entry) => {
+              const item = p.items.find((i) => i.id === entry.itemId);
+              const img = entry.image ?? item?.image ?? null;
+
+              return (
+                <div key={entry.key} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {img && <img src={img} alt="" className="h-14 w-14 shrink-0 rounded-lg object-cover" />}
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium leading-snug">{entry.title}</p>
+                      <p className="mt-0.5 text-xs text-muted">
+                        {entry.variant ? `${entry.variant} · ` : ""}
+                        {formatMoney(entry.price)} за шт.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label={`Меньше: ${entry.title}`}
+                      onClick={() => changeQty(entry.key, -1)}
+                      className="grid h-9 w-9 place-items-center rounded-full border border-line hover:border-ink"
+                    >
+                      −
+                    </button>
+                    <span className="w-8 text-center text-sm font-semibold">{entry.qty}</span>
+                    <button
+                      type="button"
+                      aria-label={`Больше: ${entry.title}`}
+                      onClick={() => changeQty(entry.key, 1)}
+                      className="grid h-9 w-9 place-items-center rounded-full border border-line hover:border-ink"
+                    >
+                      +
+                    </button>
+                    <span className="ml-2 w-24 text-right text-sm font-semibold">
+                      {formatMoney(entry.price * entry.qty)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center justify-between border-t border-line pt-3 text-sm">
+            <span className="text-muted">Итого товаров: {units} шт.</span>
+            <span className="text-base font-semibold">{formatMoney(total)}</span>
+          </div>
+        </section>
+
+        <section className="card space-y-4 p-5">
+          <h2 className="text-xl">2. Получение</h2>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {p.deliveryMethods.map((m) => (
+              <label key={m} className={`flex cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-sm ${method === m ? "border-olive bg-beige/60" : "border-line"}`}>
+                <input type="radio" name="deliveryMethod" value={m} checked={method === m} onChange={() => setMethod(m)} className="accent-[#73765d]" />
+                {DELIVERY_METHODS[m as keyof typeof DELIVERY_METHODS] ?? m}
+              </label>
+            ))}
+          </div>
+          {method !== "pickup" && (
+            <div>
+              <label className="label" htmlFor="deliveryAddress">Адрес или пункт выдачи</label>
+              {p.addresses.length > 0 && (
+                <select className="input mb-2" value="" onChange={(e) => setAddress(e.target.value)} aria-label="Сохранённые адреса">
+                  <option value="">Выбрать из сохранённых…</option>
+                  {p.addresses.map((a) => (
+                    <option key={a.id} value={a.value}>{a.label} — {a.value}</option>
+                  ))}
+                </select>
+              )}
+              <textarea id="deliveryAddress" name="deliveryAddress" value={address} onChange={(e) => setAddress(e.target.value)} className="input" placeholder="Город, улица, дом / название пункта выдачи" />
+              <p className="hint">Стоимость доставки до вас оплачивается отдельно и сообщается организатором.</p>
+            </div>
+          )}
+          {method === "pickup" && <p className="text-sm text-muted">Адрес самовывоза пришлём в уведомлении, когда заказ будет готов.</p>}
+        </section>
+
+        <section className="card space-y-4 p-5">
+          <h2 className="text-xl">3. Контакты</h2>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label" htmlFor="contactName">Имя получателя</label>
+              <input id="contactName" name="contactName" defaultValue={p.userName} required className="input" />
+            </div>
+            <div>
+              <label className="label" htmlFor="contactPhone">Телефон</label>
+              <input id="contactPhone" name="contactPhone" type="tel" defaultValue={p.userPhone} required className="input" />
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="comment">Комментарий</label>
+            <textarea id="comment" name="comment" className="input" placeholder="Необязательно" />
+          </div>
+        </section>
+
+        <div className="card space-y-3 p-5 text-sm">
+          <p>
+            <strong>Деньги сейчас не списываются.</strong> Когда закупка наберёт цель, мы пришлём реквизиты для оплаты. Если цель не будет набрана — заказ отменится без оплаты.
+          </p>
+          <label className="flex items-start gap-3">
+            <input type="checkbox" name="terms" className="mt-1 h-4 w-4 accent-[#73765d]" />
+            <span>
+              Я согласен(на) с условиями закупки, <a href="/offer" target="_blank" className="text-olive underline">офертой</a> и{" "}
+              <a href="/privacy" target="_blank" className="text-olive underline">политикой обработки персональных данных</a>.
+            </span>
+          </label>
+        </div>
+      </ActionForm>
+    </div>
   );
 }
