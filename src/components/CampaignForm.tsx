@@ -1,7 +1,10 @@
+"use client";
+
+import { useState } from "react";
 import type { Campaign, Category } from "@/db/schema";
 import { flattenTree, optionLabel } from "@/lib/category-tree";
 import { saveCampaignAction } from "@/app/actions/admin";
-import { DELIVERY_METHODS, GOAL_TYPES } from "@/lib/constants";
+import { DELIVERY_METHODS, GOAL_TYPES, MAX_PRODUCT_IMAGES } from "@/lib/constants";
 import ActionForm from "./ActionForm";
 import ImageField from "./ImageField";
 
@@ -22,15 +25,33 @@ export default function CampaignForm({
 }) {
   const c = campaign;
   const isDraft = !c || c.status === "draft";
+  const [useCustomTerms, setUseCustomTerms] = useState(c?.useCustomTerms ?? false);
+
   return (
     <ActionForm action={saveCampaignAction} submit="Сохранить" hideSubmit className="space-y-6">
       {c && <input type="hidden" name="id" value={c.id} />}
       <fieldset className="card space-y-4 p-5">
         <legend className="serif px-2 text-xl">Основное</legend>
-        <div>
-          <label className="label" htmlFor="title">Название</label>
-          <input id="title" name="title" defaultValue={c?.title} required className="input" />
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="sm:col-span-2">
+            <label className="label" htmlFor="title">Название</label>
+            <input id="title" name="title" defaultValue={c?.title} required className="input" placeholder="Например: Детские кроссовки" />
+          </div>
+          <div>
+            <label className="label" htmlFor="campaignNumber">Номер закупки</label>
+            <input
+              id="campaignNumber"
+              name="campaignNumber"
+              type="number"
+              min={1}
+              defaultValue={c?.campaignNumber ?? ""}
+              placeholder="Авто (1, 2...)"
+              className="input"
+            />
+            <p className="hint">Оставьте пустым для автонумерации.</p>
+          </div>
         </div>
+
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="label" htmlFor="brand">Бренд</label>
@@ -46,11 +67,12 @@ export default function CampaignForm({
             </select>
           </div>
         </div>
+
         {brandOptions.length > 0 && (
           <div>
             <label className="label" htmlFor="brandRef">Раздел «Бренды»</label>
             <select id="brandRef" name="brandRef" defaultValue={c?.brandCategoryId ? `c:${c.brandCategoryId}` : c?.brandId ? `b:${c.brandId}` : ""} className="input">
-              <option value="">Не привязывать к бренду</option>
+              <option value="">Не привязывать к бренду (показывать в общем каталоге)</option>
               {brandOptions.map(({ brand, cats }) => (
                 <optgroup key={brand.id} label={brand.name}>
                   <option value={`b:${brand.id}`}>{brand.name} — без категории</option>
@@ -60,27 +82,22 @@ export default function CampaignForm({
                 </optgroup>
               ))}
             </select>
-            <p className="hint">Закупка появится на странице бренда и в выбранной категории бренда. Если поле «Бренд» выше пустое, оно заполнится названием бренда.</p>
+            <p className="hint">Брендовые закупки отображаются только в разделе «Бренды».</p>
           </div>
         )}
+
         <div>
           <label className="label" htmlFor="shortDescription">Краткое описание</label>
           <input id="shortDescription" name="shortDescription" defaultValue={c?.shortDescription} className="input" />
         </div>
-        {!c && (
-          <p className="rounded-xl bg-beige px-4 py-3 text-sm">
-            Товары, цены и варианты добавляются в каталоге закупки — сразу после её создания.
-          </p>
-        )}
         <div>
           <label className="label" htmlFor="description">Описание</label>
-          <textarea id="description" name="description" defaultValue={c?.description} rows={6} className="input" />
-          <p className="hint">Абзацы разделяйте пустой строкой.</p>
+          <textarea id="description" name="description" defaultValue={c?.description} rows={4} className="input" />
         </div>
-        <ImageField name="images" label="Обложка и фотографии закупки" defaultValue={c?.images.join("\n")} multiline />
+        <ImageField name="images" label="Обложка и фотографии закупки" defaultValue={c?.images.join("\n")} multiline max={MAX_PRODUCT_IMAGES} />
         <div>
           <label className="label" htmlFor="specs">Характеристики</label>
-          <textarea id="specs" name="specs" defaultValue={c?.specs.map((s) => `${s.name}: ${s.value}`).join("\n")} rows={4} className="input" />
+          <textarea id="specs" name="specs" defaultValue={c?.specs.map((s) => `${s.name}: ${s.value}`).join("\n")} rows={3} className="input" />
           <p className="hint">По одной в строке: «Название: значение»</p>
         </div>
       </fieldset>
@@ -103,8 +120,17 @@ export default function CampaignForm({
           <div>
             <label className="label" htmlFor="maxTarget">Максимальный объём (необязательно)</label>
             <input id="maxTarget" name="maxTarget" type="number" min={1} defaultValue={c?.maxTarget ?? ""} className="input" />
-            <p className="hint">В тех же единицах, что и цель.</p>
           </div>
+          {isAdmin && (
+            <div>
+              <label className="label" htmlFor="organizerId">Организатор</label>
+              <select id="organizerId" name="organizerId" defaultValue={c?.organizerId ?? ""} className="input">
+                {organizers.map((o) => (
+                  <option key={o.id} value={o.id}>{o.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
@@ -118,63 +144,68 @@ export default function CampaignForm({
         </div>
         <label className="flex items-start gap-3 text-sm">
           <input type="checkbox" name="closeOnGoal" defaultChecked={c?.closeOnGoal ?? true} className="mt-0.5 h-4 w-4 accent-[#73765d]" />
-          <span>Закрывать сбор сразу при достижении цели (и сразу рассылать реквизиты). Если выключить — приём заказов идёт до даты окончания.</span>
+          <span>Закрывать сбор сразу при достижении цели.</span>
         </label>
       </fieldset>
 
+      {/* П. 3: Условия закупки теперь берутся из общих настроек автоматически */}
       <fieldset className="card space-y-4 p-5">
-        <legend className="serif px-2 text-xl">Условия</legend>
-        <div>
-          <span className="label">Способы получения</span>
-          <div className="flex flex-wrap gap-4">
-            {Object.entries(DELIVERY_METHODS).map(([k, v]) => (
-              <label key={k} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" name="deliveryMethods" value={k} defaultChecked={c ? c.deliveryMethods.includes(k) : true} className="h-4 w-4 accent-[#73765d]" /> {v}
-              </label>
-            ))}
-          </div>
-        </div>
-        <div>
-          <label className="label" htmlFor="deliveryInfo">Условия доставки</label>
-          <textarea id="deliveryInfo" name="deliveryInfo" defaultValue={c?.deliveryInfo} className="input" />
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className="label" htmlFor="estimatedDelivery">Ориентировочные сроки получения</label>
-            <input id="estimatedDelivery" name="estimatedDelivery" defaultValue={c?.estimatedDelivery} className="input" placeholder="14–21 день после оплаты" />
-          </div>
-          {isAdmin && (
+        <legend className="serif px-2 text-xl">Условия закупки</legend>
+        <label className="flex items-center gap-3 text-sm">
+          <input
+            type="checkbox"
+            name="useCustomTerms"
+            checked={useCustomTerms}
+            onChange={(e) => setUseCustomTerms(e.target.checked)}
+            className="h-4 w-4 accent-[#73765d]"
+          />
+          <span>Задать индивидуальные условия только для этой закупки (иначе используются общие из раздела «Условия»)</span>
+        </label>
+
+        {useCustomTerms && (
+          <div className="space-y-4 border-t border-line pt-4">
             <div>
-              <label className="label" htmlFor="organizerId">Организатор</label>
-              <select id="organizerId" name="organizerId" defaultValue={c?.organizerId ?? ""} className="input">
-                {organizers.map((o) => (
-                  <option key={o.id} value={o.id}>{o.name}</option>
+              <span className="label">Способы получения</span>
+              <div className="flex flex-wrap gap-4">
+                {Object.entries(DELIVERY_METHODS).map(([k, v]) => (
+                  <label key={k} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="deliveryMethods" value={k} defaultChecked={c ? c.deliveryMethods.includes(k) : true} className="h-4 w-4 accent-[#73765d]" /> {v}
+                  </label>
                 ))}
-              </select>
+              </div>
             </div>
-          )}
-        </div>
-        <div>
-          <label className="label" htmlFor="refundRules">Правила отмены и возврата</label>
-          <textarea id="refundRules" name="refundRules" defaultValue={c?.refundRules} className="input" />
-        </div>
-        <div>
-          <label className="label" htmlFor="paymentInstructions">Реквизиты для оплаты (рассылаются покупателям при достижении цели)</label>
-          <textarea id="paymentInstructions" name="paymentInstructions" defaultValue={c?.paymentInstructions} rows={4} className="input" placeholder="Банк, получатель, номер счёта / телефон для СБП, назначение платежа" />
-        </div>
-        <div>
-          <label className="label" htmlFor="supplierInfo">Об организаторе и поставщике</label>
-          <textarea id="supplierInfo" name="supplierInfo" defaultValue={c?.supplierInfo} className="input" />
-        </div>
-        <div>
-          <label className="label" htmlFor="faq">Вопросы и ответы</label>
-          <textarea id="faq" name="faq" defaultValue={c?.faq.map((f) => `${f.q} | ${f.a}`).join("\n")} rows={3} className="input" />
-          <p className="hint">По одной паре в строке: «Вопрос | Ответ»</p>
-        </div>
+            <div>
+              <label className="label" htmlFor="deliveryInfo">Условия доставки</label>
+              <textarea id="deliveryInfo" name="deliveryInfo" defaultValue={c?.deliveryInfo} className="input" />
+            </div>
+            <div>
+              <label className="label" htmlFor="estimatedDelivery">Ориентировочные сроки получения</label>
+              <input id="estimatedDelivery" name="estimatedDelivery" defaultValue={c?.estimatedDelivery} className="input" placeholder="14–21 день после оплаты" />
+            </div>
+            <div>
+              <label className="label" htmlFor="refundRules">Правила отмены и возврата</label>
+              <textarea id="refundRules" name="refundRules" defaultValue={c?.refundRules} className="input" />
+            </div>
+            <div>
+              <label className="label" htmlFor="paymentInstructions">Реквизиты для оплаты</label>
+              <textarea id="paymentInstructions" name="paymentInstructions" defaultValue={c?.paymentInstructions} rows={3} className="input" />
+            </div>
+            <div>
+              <label className="label" htmlFor="supplierInfo">Об организаторе и поставщике</label>
+              <textarea id="supplierInfo" name="supplierInfo" defaultValue={c?.supplierInfo} className="input" />
+            </div>
+            <div>
+              <label className="label" htmlFor="faq">Вопросы и ответы</label>
+              <textarea id="faq" name="faq" defaultValue={c?.faq.map((f) => `${f.q} | ${f.a}`).join("\n")} rows={3} className="input" />
+            </div>
+          </div>
+        )}
       </fieldset>
 
       <div className="flex flex-wrap gap-3">
-        <button type="submit" name="intent" value="save" className="btn btn-outline">{c ? "Сохранить" : "Создать и добавить товары"}{c && isDraft ? " как черновик" : ""}</button>
+        <button type="submit" name="intent" value="save" className="btn btn-outline">
+          {c ? "Сохранить" : "Создать и добавить товары"}{c && isDraft ? " как черновик" : ""}
+        </button>
         {c && isDraft && <button type="submit" name="intent" value="publish" className="btn btn-primary">Опубликовать</button>}
       </div>
     </ActionForm>
