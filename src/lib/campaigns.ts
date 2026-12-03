@@ -18,7 +18,7 @@ import { audit, notifyMany, notifyUser, notifyAdmins } from "./notify";
 export type Stats = { amount: number; orders: number; units: number };
 const EMPTY: Stats = { amount: 0, orders: 0, units: 0 };
 
-export async function getStats(ids: number[]): Promise> {
+export async function getStats(ids: number[]) {
   const map = new Map<number, Stats>();
   if (!ids.length) return map;
   const rows = await db
