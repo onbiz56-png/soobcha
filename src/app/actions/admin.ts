@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import {
   banners,
+  brandCategories,
   campaignItems,
   campaignSections,
   campaigns,
@@ -158,11 +159,9 @@ export async function saveCampaignAction(_: ActionState, fd: FormData): Promise<
   const defaultTerms = await getDefaultCampaignTerms();
   const useCustomTerms = !!fd.get("useCustomTerms");
   const formMethods = fd.getAll("deliveryMethods").map(String).filter((m) => m in DELIVERY_METHODS);
-  // П. 3: Если способы получения не выбраны в самой закупке, берем из общих условий
   const methods = formMethods.length ? formMethods : defaultTerms.deliveryMethods;
   if (!methods.length) return { error: "Выберите хотя бы один способ получения" };
 
-  // П. 5: Номер закупки (автоматически следующий по такому же названию, если не задан вручную)
   let campaignNumber = intOrNull(str(fd, "campaignNumber")) || 0;
   if (!campaignNumber) {
     if (id) {
@@ -177,8 +176,30 @@ export async function saveCampaignAction(_: ActionState, fd: FormData): Promise<
     }
   }
 
-  const brandId = Number(fd.get("brandId")) || null;
-  const brandCategoryId = Number(fd.get("brandCategoryId")) || null;
+  // Разбор поля brandRef ("b:5" -> бренд 5; "c:12" -> категория бренда 12 и её родительский бренд)
+  let brandId: number | null = Number(fd.get("brandId")) || null;
+  let brandCategoryId: number | null = Number(fd.get("brandCategoryId")) || null;
+  const brandRef = str(fd, "brandRef");
+  if (brandRef.startsWith("b:")) {
+    brandId = Number(brandRef.slice(2)) || null;
+    brandCategoryId = null;
+  } else if (brandRef.startsWith("c:")) {
+    const catId = Number(brandRef.slice(2)) || null;
+    brandCategoryId = catId;
+    if (catId) {
+      const [bCat] = await db
+        .select({ brandId: brandCategories.brandId })
+        .from(brandCategories)
+        .where(eq(brandCategories.id, catId))
+        .limit(1);
+      brandId = bCat?.brandId ?? null;
+    } else {
+      brandId = null;
+    }
+  } else if (fd.has("brandRef")) {
+    brandId = null;
+    brandCategoryId = null;
+  }
 
   const values = {
     campaignNumber,
@@ -274,7 +295,6 @@ export async function saveProductAction(_: ActionState, fd: FormData): Promise<A
 
   if (id) {
     await db.update(products).set(values).where(eq(products.id, id));
-    // Синхронизируем изменения в черновиках закупок, где используется этот товар
     await db
       .update(campaignItems)
       .set({
@@ -406,7 +426,6 @@ export async function saveItemAction(_: ActionState, fd: FormData): Promise<Acti
       .returning({ id: campaignItems.id, productId: campaignItems.productId });
     if (!upd.length) return { error: "Товар не найден" };
 
-    // Если товар связан со складом — обновляем и шаблон на складе
     if (upd[0].productId) {
       await db
         .update(products)
@@ -427,7 +446,6 @@ export async function saveItemAction(_: ActionState, fd: FormData): Promise<Acti
     }
   } else {
     let productId: number | null = Number(fd.get("productId")) || null;
-    // По умолчанию сохраняем новый товар и в общий склад товаров (п. 4), чтобы не вносить повторно
     if (!productId && (saveToLibrary || !fd.has("skipLibrary"))) {
       const [createdProd] = await db
         .insert(products)
@@ -593,10 +611,6 @@ export async function changeOrderStatusAction(fd: FormData) {
 
 /* ----------------------- категории, баннеры, пользователи ----------------------- */
 
-/**
- * П. 1: Быстрое создание категории или подкатегории прямо из карточки товара без дублей.
- * Если категория с таким именем на данном уровне уже есть — возвращает её id.
- */
 export async function quickCreateCategoryAction(nameRaw: string, parentIdRaw: number | null) {
   const user = await requireStaff();
   const name = nameRaw.trim();
@@ -609,7 +623,6 @@ export async function quickCreateCategoryAction(nameRaw: string, parentIdRaw: nu
     if (pathTo(all, parentId).length >= MAX_CATEGORY_DEPTH) return { error: `Не больше ${MAX_CATEGORY_DEPTH} уровней вложенности` };
   }
 
-  // Защита от дублей: ищем совпадение по имени (без учёта регистра) в рамках того же parentId
   const normalized = name.toLowerCase();
   const existing = all.find(
     (c) => (c.parentId ?? null) === parentId && c.name.trim().toLowerCase() === normalized,
