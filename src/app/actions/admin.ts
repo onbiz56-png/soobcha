@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, ilike, inArray, ne, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
@@ -582,7 +582,7 @@ export async function requestPaymentsAction(fd: FormData) {
 export async function changeOrderStatusAction(fd: FormData) {
   const user = await requireStaff();
   const orderId = Number(fd.get("id"));
-  const status = str(fd.get("status") as OrderStatus);
+  const status = str(fd, "status") as OrderStatus;
   if (!(status in ORDER_STATUSES)) return;
   const [o] = await db.select({ campaignId: orders.campaignId }).from(orders).where(eq(orders.id, orderId)).limit(1);
   if (!o) return;
