@@ -17,8 +17,8 @@ export type CartEntry = {
 
 const grid3Style = {
   display: "grid",
-  gridTemplateColumns: "repeat(auto-fill, minmax(290px, 1fr))",
-  gap: "1.25rem",
+  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+  gap: "0.65rem",
 };
 
 function getConfigs(it: CampaignItem): VariantConfig[] {
@@ -171,9 +171,9 @@ export default function CampaignCatalog({
                 <article
                   key={it.id}
                   onClick={() => openProduct(it, 0)}
-                  className="card group flex cursor-pointer flex-col overflow-hidden transition hover:border-olive"
+                  className="card group flex min-w-0 cursor-pointer flex-col overflow-hidden transition hover:border-olive"
                 >
-                  <div className="relative aspect-[4/3] overflow-hidden bg-beige">
+                  <div className="relative aspect-square overflow-hidden bg-beige sm:aspect-[4/3]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={imgs[0] || "/images/hero-mobile.jpg"}
@@ -182,23 +182,23 @@ export default function CampaignCatalog({
                       className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                     />
                     {imgs.length > 1 && (
-                      <span className="absolute bottom-2 right-2 rounded-full bg-white/90 px-2 py-0.5 text-[11px] font-medium">
+                      <span className="absolute bottom-1.5 right-1.5 rounded-full bg-white/90 px-1.5 py-0.5 text-[10px] font-medium">
                         {imgs.length} фото
                       </span>
                     )}
                     {inCartCount > 0 && (
-                      <span className="absolute left-2 top-2 rounded-full bg-olive px-2.5 py-0.5 text-xs font-semibold text-white">
-                        В корзине: {inCartCount} шт.
+                      <span className="absolute left-1.5 top-1.5 rounded-full bg-olive px-2 py-0.5 text-[10px] font-semibold text-white">
+                        {inCartCount} шт.
                       </span>
                     )}
                   </div>
 
-                  <div className="flex flex-1 flex-col p-4">
-                    <h3 className="text-base font-medium leading-snug group-hover:text-olive">{it.title}</h3>
-                    {it.description && <p className="mt-1 line-clamp-2 text-sm text-muted">{it.description}</p>}
+                  <div className="flex flex-1 flex-col p-2.5 sm:p-4">
+                    <h3 className="line-clamp-2 text-xs font-medium leading-snug group-hover:text-olive sm:text-base">{it.title}</h3>
+                    {it.description && <p className="mt-1 hidden line-clamp-2 text-sm text-muted sm:block">{it.description}</p>}
 
                     {configs.length > 0 && (
-                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      <div className="mt-2 hidden flex-wrap items-center gap-1.5 sm:flex" onClick={(e) => e.stopPropagation()}>
                         <span className="text-xs text-muted">{it.variantLabel || "Вариант"}:</span>
                         {configs.map((cfg, idx) => (
                           <button
@@ -217,24 +217,24 @@ export default function CampaignCatalog({
                       </div>
                     )}
 
-                    <div className="mt-3 flex flex-wrap items-baseline gap-2">
-                      <span className="text-lg font-semibold">{formatMoney(it.price)}</span>
+                    <div className="mt-2 flex flex-wrap items-baseline gap-1 sm:mt-3 sm:gap-2">
+                      <span className="text-sm font-semibold sm:text-lg">{formatMoney(it.price)}</span>
                       {it.retailPrice && it.retailPrice > it.price && (
-                        <span className="text-sm text-muted line-through">{formatMoney(it.retailPrice)}</span>
+                        <span className="text-[11px] text-muted line-through sm:text-sm">{formatMoney(it.retailPrice)}</span>
                       )}
-                      {saving && <span className="badge">−{formatMoney(saving)}</span>}
+                      {saving && <span className="badge hidden sm:inline-flex">−{formatMoney(saving)}</span>}
                     </div>
 
-                    <div className="mt-auto pt-4">
+                    <div className="mt-auto pt-2.5 sm:pt-4">
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           openProduct(it, 0);
                         }}
-                        className="btn btn-outline btn-sm w-full"
+                        className="btn btn-outline !min-h-8 !px-2 text-xs w-full sm:!min-h-9 sm:!px-4 sm:text-sm"
                       >
-                        Открыть и выбрать
+                        Выбрать
                       </button>
                     </div>
                   </div>
