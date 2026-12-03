@@ -1,17 +1,16 @@
 import "server-only";
 import { randomInt } from "node:crypto";
-import { and, asc, desc, eq, gte, ilike, inArray, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNull, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { campaignItems, campaigns, categories, orderItems, orders, type Campaign, type Order } from "@/db/schema";
 import {
   CAMPAIGN_STATUSES,
-  DEFAULT_PAYMENT_TEXT,
   EXCLUDED_ORDER_STATUSES,
   ORDER_STATUSES,
   type CampaignStatus,
   type OrderStatus,
 } from "./constants";
-import { getItemSummaries, type ItemSummary } from "./catalog";
+import { formatCampaignTitle, getDefaultCampaignTerms, getItemSummaries, resolveCampaignTerms, type ItemSummary } from "./catalog";
 import { descendantIds } from "./category-tree";
 import { formatMoney, formatNumber, plural } from "./format";
 import { audit, notifyMany, notifyUser, notifyAdmins } from "./notify";
@@ -19,7 +18,7 @@ import { audit, notifyMany, notifyUser, notifyAdmins } from "./notify";
 export type Stats = { amount: number; orders: number; units: number };
 const EMPTY: Stats = { amount: 0, orders: 0, units: 0 };
 
-export async function getStats(ids: number[]): Promise<Map<number, Stats>> {
+export async function getStats(ids: number[]): Promise> {
   const map = new Map<number, Stats>();
   if (!ids.length) return map;
   const rows = await db
@@ -48,6 +47,7 @@ export function formatGoalValue(goalType: string, v: number) {
 
 export type CampaignView = {
   c: Campaign;
+  displayTitle: string;
   category: { name: string; slug: string } | null;
   stats: Stats;
   value: number;
@@ -55,12 +55,10 @@ export type CampaignView = {
   remaining: number;
   goalReached: boolean;
   canJoin: boolean;
-  /** срок вышел, а цель не набрана — ожидается решение организатора */
   pendingDecision: boolean;
   msLeft: number;
   progressText: string;
   remainingText: string;
-  /** товары каталога закупки: количество и диапазон цен */
   items: ItemSummary;
 };
 
@@ -93,7 +91,22 @@ export function describeCampaign(
     remainingText = remaining > 0 ? `Ещё ${remaining} ${plural(remaining, "единица", "единицы", "единиц")} до цели` : "Цель набрана";
   }
   const itemSummary = items ?? { count: 0, min: c.unitPrice, max: c.unitPrice };
-  return { c, category, stats, value, percent, remaining, goalReached, canJoin, pendingDecision, msLeft, progressText, remainingText, items: itemSummary };
+  return {
+    c,
+    displayTitle: formatCampaignTitle(c),
+    category,
+    stats,
+    value,
+    percent,
+    remaining,
+    goalReached,
+    canJoin,
+    pendingDecision,
+    msLeft,
+    progressText,
+    remainingText,
+    items: itemSummary,
+  };
 }
 
 export async function withViews(
@@ -111,11 +124,8 @@ export type CatalogFilters = {
   q?: string;
   category?: string;
   brandId?: number;
-  /** категория бренда и все её подкатегории */
   brandCategoryIds?: number[];
   status?: string;
-  min?: number;
-  max?: number;
   sort?: string;
   limit?: number;
 };
@@ -128,15 +138,24 @@ export async function listPublicCampaigns(f: CatalogFilters = {}): Promise<Campa
   else if (st === "scheduled") conds.push(eq(campaigns.status, "scheduled"));
   else if (st === "closed") conds.push(inArray(campaigns.status, ["supplier", "in_transit", "ready", "completed"]));
   else conds.push(inArray(campaigns.status, ["scheduled", "open", "goal_reached"]));
+
   conds.push(sql`${campaigns.archivedAt} is null`);
+
+  // П.6: Брендовые закупки отображаются ТОЛЬКО в разделе брендов (когда передан brandId)
+  if (f.brandId) {
+    conds.push(eq(campaigns.brandId, f.brandId));
+  } else {
+    conds.push(isNull(campaigns.brandId));
+  }
+
   if (f.category) {
-    // закупки выбранной категории и всех её подкатегорий
     const all = await db.select().from(categories);
     const cat = all.find((c) => c.slug === f.category);
     conds.push(cat ? inArray(campaigns.categoryId, descendantIds(all, cat.id)) : sql`false`);
   }
-  if (f.brandId) conds.push(eq(campaigns.brandId, f.brandId));
+
   if (f.brandCategoryIds?.length) conds.push(inArray(campaigns.brandCategoryId, f.brandCategoryIds));
+
   if (f.q) {
     const like = `%${f.q.replace(/[%_]/g, "")}%`;
     conds.push(
@@ -144,22 +163,28 @@ export async function listPublicCampaigns(f: CatalogFilters = {}): Promise<Campa
         ilike(campaigns.title, like),
         ilike(campaigns.brand, like),
         ilike(categories.name, like),
-        // поиск и по названиям товаров внутри каталога закупки
         sql`exists (select 1 from ${campaignItems} where ${campaignItems.campaignId} = ${campaigns.id} and ${campaignItems.isActive} and ${campaignItems.title} ilike ${like})`,
       ),
     );
   }
-  if (f.min != null && !Number.isNaN(f.min)) conds.push(gte(campaigns.unitPrice, f.min));
-  if (f.max != null && !Number.isNaN(f.max)) conds.push(lte(campaigns.unitPrice, f.max));
+
   const sort = f.sort ?? "new";
   const orderBy =
-    sort === "price_asc" ? asc(campaigns.unitPrice) : sort === "price_desc" ? desc(campaigns.unitPrice) : sort === "ending" ? asc(campaigns.endsAt) : desc(campaigns.createdAt);
+    sort === "price_asc"
+      ? asc(campaigns.unitPrice)
+      : sort === "price_desc"
+        ? desc(campaigns.unitPrice)
+        : sort === "ending"
+          ? asc(campaigns.endsAt)
+          : desc(campaigns.createdAt);
+
   const rows = await db
     .select({ c: campaigns, category: catSel })
     .from(campaigns)
     .leftJoin(categories, eq(categories.id, campaigns.categoryId))
     .where(and(...conds))
     .orderBy(orderBy);
+
   let views = await withViews(rows);
   if (sort === "popular") views = views.sort((a, b) => b.stats.orders - a.stats.orders);
   return f.limit ? views.slice(0, f.limit) : views;
@@ -189,14 +214,17 @@ export async function getCampaignById(id: number) {
 
 /* ------------------------------ бизнес-логика ------------------------------ */
 
-function paymentText(c: Campaign) {
-  return c.paymentInstructions.trim() || process.env.PAYMENT_INSTRUCTIONS || DEFAULT_PAYMENT_TEXT;
+async function getEffectivePaymentText(c: Campaign) {
+  const defaults = await getDefaultCampaignTerms();
+  return resolveCampaignTerms(c, defaults).paymentInstructions;
 }
 
 /** Рассылка реквизитов: участие подтверждено → ожидает оплаты */
 export async function requestPayments(campaignId: number, actorId: number | null) {
   const [c] = await db.select().from(campaigns).where(eq(campaigns.id, campaignId)).limit(1);
   if (!c) return 0;
+  const payText = await getEffectivePaymentText(c);
+  const fullTitle = formatCampaignTitle(c);
   const changed = await db
     .update(orders)
     .set({ status: "awaiting_payment", updatedAt: new Date() })
@@ -204,8 +232,8 @@ export async function requestPayments(campaignId: number, actorId: number | null
     .returning();
   for (const o of changed) {
     await notifyUser(o.userId, {
-      title: `Закупка «${c.title}» собрана — оплатите заказ ${o.number}`,
-      body: `Сумма к оплате: ${formatMoney(o.total)}.\n${paymentText(c)}\nПосле оплаты нажмите «Я оплатил(а)» в личном кабинете.`,
+      title: `Закупка «${fullTitle}» собрана — оплатите заказ ${o.number}`,
+      body: `Сумма к оплате: ${formatMoney(o.total)}.\n${payText}\nПосле оплаты нажмите «Я оплатил(а)» в личном кабинете.`,
       link: `/account/orders/${o.number}`,
     });
   }
@@ -213,7 +241,7 @@ export async function requestPayments(campaignId: number, actorId: number | null
   return changed.length;
 }
 
-/** Проверка достижения цели: статус меняется один раз, участники получают уведомление */
+/** Проверка достижения цели */
 export async function checkGoal(campaignId: number, actorId: number | null = null) {
   const [c] = await db.select().from(campaigns).where(eq(campaigns.id, campaignId)).limit(1);
   if (!c || c.status !== "open") return false;
@@ -225,13 +253,18 @@ export async function checkGoal(campaignId: number, actorId: number | null = nul
     .where(and(eq(campaigns.id, campaignId), eq(campaigns.status, "open")))
     .returning({ id: campaigns.id });
   if (!upd.length) return false;
-  await audit(actorId, "Цель набрана", "campaign", campaignId, c.title);
+  const fullTitle = formatCampaignTitle(c);
+  await audit(actorId, "Цель набрана", "campaign", campaignId, fullTitle);
   const parts = await db.select({ userId: orders.userId }).from(orders).where(eq(orders.campaignId, campaignId));
   await notifyMany(
     parts.map((p) => p.userId),
-    { title: `Цель закупки «${c.title}» набрана!`, body: c.closeOnGoal ? "Сбор закрыт. Скоро пришлём реквизиты для оплаты." : "Приём заказов продолжается до окончания срока.", link: `/campaigns/${c.slug}` },
+    {
+      title: `Цель закупки «${fullTitle}» набрана!`,
+      body: c.closeOnGoal ? "Сбор закрыт. Скоро пришлём реквизиты для оплаты." : "Приём заказов продолжается до окончания срока.",
+      link: `/campaigns/${c.slug}`,
+    },
   );
-  await notifyAdmins({ title: `Цель набрана: «${c.title}»`, link: `/admin/campaigns/${c.id}` });
+  await notifyAdmins({ title: `Цель набрана: «${fullTitle}»`, link: `/admin/campaigns/${c.id}` });
   if (c.closeOnGoal) await requestPayments(campaignId, actorId);
   return true;
 }
@@ -262,7 +295,7 @@ export async function syncCampaigns(force = false) {
   for (const n of needPay) await requestPayments(n.id, null);
 }
 
-export type JoinLine = { itemId: number; /** индекс в списке вариантов товара, -1 — у товара нет вариантов */ variantIndex: number; quantity: number };
+export type JoinLine = { itemId: number; variantIndex: number; quantity: number };
 
 export type JoinInput = {
   campaignId: number;
@@ -293,9 +326,11 @@ export async function joinCampaign(input: JoinInput): Promise<{ error: string } 
     const stats: Stats = { amount: statRows[0].amount, orders: statRows[0].count, units: statRows[0].units };
     const view = describeCampaign(c, null, stats, now);
     if (!view.canJoin) return { error: "Сбор по этой закупке завершён или не открыт" };
-    if (!c.deliveryMethods.includes(input.deliveryMethod)) return { error: "Выберите способ получения" };
 
-    // позиции проверяются только по каталогу ЭТОЙ закупки; цены берутся из базы, а не из формы
+    const defaults = await getDefaultCampaignTerms();
+    const terms = resolveCampaignTerms(c, defaults);
+    if (!terms.deliveryMethods.includes(input.deliveryMethod)) return { error: "Выберите способ получения" };
+
     const catalog = await tx
       .select()
       .from(campaignItems)
@@ -303,22 +338,36 @@ export async function joinCampaign(input: JoinInput): Promise<{ error: string } 
     const byId = new Map(catalog.map((i) => [i.id, i]));
     const rows: { itemId: number; title: string; variant: string; quantity: number; unitPrice: number; total: number }[] = [];
     const seen = new Set<string>();
+
     for (const l of input.lines) {
       const item = byId.get(l.itemId);
       if (!item) return { error: "Одного из выбранных товаров нет в этой закупке. Обновите страницу и повторите." };
       if (!Number.isInteger(l.quantity) || l.quantity < 1 || l.quantity > 99) return { error: "Некорректное количество" };
+
       let variant = "";
-      if (item.variants.length) {
-        if (!Number.isInteger(l.variantIndex) || l.variantIndex < 0 || l.variantIndex >= item.variants.length) {
+      let unitPrice = item.price;
+
+      // Поддержка как variantConfigs (цвета с фото и опциональной ценой), так и старого списка variants
+      const configs = item.variantConfigs?.length
+        ? item.variantConfigs
+        : item.variants.map((name) => ({ name, images: [], price: null }));
+
+      if (configs.length) {
+        if (!Number.isInteger(l.variantIndex) || l.variantIndex < 0 || l.variantIndex >= configs.length) {
           return { error: `«${item.title}»: выберите ${item.variantLabel.toLowerCase()}` };
         }
-        variant = item.variants[l.variantIndex];
+        variant = configs[l.variantIndex].name;
+        if (configs[l.variantIndex].price && configs[l.variantIndex].price! > 0) {
+          unitPrice = configs[l.variantIndex].price!;
+        }
       }
+
       const key = `${item.id}|${variant}`;
       if (seen.has(key)) return { error: "Повторяющаяся позиция в заказе" };
       seen.add(key);
-      rows.push({ itemId: item.id, title: item.title, variant, quantity: l.quantity, unitPrice: item.price, total: item.price * l.quantity });
+      rows.push({ itemId: item.id, title: item.title, variant, quantity: l.quantity, unitPrice, total: unitPrice * l.quantity });
     }
+
     const total = rows.reduce((sum, r) => sum + r.total, 0);
     const units = rows.reduce((sum, r) => sum + r.quantity, 0);
     if (units > 999) return { error: "Слишком большой заказ. Разбейте его на несколько." };
@@ -334,7 +383,7 @@ export async function joinCampaign(input: JoinInput): Promise<{ error: string } 
         campaignId: c.id,
         variant: "",
         quantity: units,
-        unitPrice: Math.round(total / units), // средняя цена единицы; точные цены — в позициях заказа
+        unitPrice: Math.round(total / units),
         total,
         status: "joined",
         deliveryMethod: input.deliveryMethod,
@@ -345,8 +394,9 @@ export async function joinCampaign(input: JoinInput): Promise<{ error: string } 
       })
       .returning({ id: orders.id });
     await tx.insert(orderItems).values(rows.map((r) => ({ ...r, orderId: order.id })));
-    return { number, title: c.title, total };
+    return { number, title: formatCampaignTitle(c), total };
   });
+
   if ("error" in res) return { error: res.error as string };
   await notifyUser(input.userId, {
     title: `Вы в закупке! Заказ ${res.number}`,
@@ -366,10 +416,16 @@ const ORDER_PROPAGATION: Partial<Record<CampaignStatus, { from: OrderStatus[]; t
 export async function setCampaignStatus(id: number, status: CampaignStatus, actorId: number, note = "") {
   const [c] = await db.select().from(campaigns).where(eq(campaigns.id, id)).limit(1);
   if (!c) return;
+  const fullTitle = formatCampaignTitle(c);
   const archived = status === "cancelled" ? new Date() : null;
   await db
     .update(campaigns)
-    .set({ status, updatedAt: new Date(), ...(status === "cancelled" ? { archivedAt: archived } : {}), ...(status === "draft" ? { archivedAt: null } : {}) })
+    .set({
+      status,
+      updatedAt: new Date(),
+      ...(status === "cancelled" ? { archivedAt: archived } : {}),
+      ...(status === "draft" ? { archivedAt: null } : {}),
+    })
     .where(eq(campaigns.id, id));
   await audit(actorId, "Смена статуса закупки", "campaign", id, `${CAMPAIGN_STATUSES[c.status as CampaignStatus]} → ${CAMPAIGN_STATUSES[status]} ${note}`.trim());
 
@@ -383,7 +439,7 @@ export async function setCampaignStatus(id: number, status: CampaignStatus, acto
         .set({ status: wasPaid ? "refund_pending" : "cancelled", updatedAt: new Date() })
         .where(eq(orders.id, o.id));
       await notifyUser(o.userId, {
-        title: `Закупка «${c.title}» отменена`,
+        title: `Закупка «${fullTitle}» отменена`,
         body: wasPaid ? `По заказу ${o.number} оформляется возврат ${formatMoney(o.total)}.` : `Заказ ${o.number} отменён, оплата не требуется.`,
         link: `/account/orders/${o.number}`,
       });
@@ -400,14 +456,13 @@ export async function setCampaignStatus(id: number, status: CampaignStatus, acto
     for (const o of changed) {
       await notifyUser(o.userId, {
         title: `${prop.text}: ${o.number}`,
-        body: `Закупка «${c.title}» — ${CAMPAIGN_STATUSES[status]}.`,
+        body: `Закупка «${fullTitle}» — ${CAMPAIGN_STATUSES[status]}.`,
         link: `/account/orders/${o.number}`,
       });
     }
   }
 }
 
-/** Нужны платежи — после смены в goal_reached вручную */
 export async function setOrderStatus(orderId: number, status: OrderStatus, actorId: number) {
   const [o] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
   if (!o || o.status === status) return;
@@ -427,9 +482,6 @@ export async function setOrderStatus(orderId: number, status: OrderStatus, actor
     body: status === "paid" ? "Оплата получена, спасибо!" : status === "refunded" ? `Возврат ${formatMoney(o.total)} выполнен.` : status === "refund_pending" ? "Мы оформляем возврат средств." : "",
     link: `/account/orders/${o.number}`,
   });
-  if (status === "cancelled" || status === "refund_pending" || status === "refunded") {
-    // отменённые заказы выпадают из прогресса — цель может быть не набрана снова, но статус не откатываем
-  }
 }
 
 export type OrderRow = Order & { campaignTitle: string; campaignSlug: string; image: string | null };
