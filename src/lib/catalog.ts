@@ -1,10 +1,95 @@
 import "server-only";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { campaignItems, campaignSections, campaigns, orderItems, type CampaignItem, type CampaignSection, type OrderItem } from "@/db/schema";
+import {
+  campaignItems,
+  campaignSections,
+  campaigns,
+  orderItems,
+  products,
+  settings,
+  type Campaign,
+  type CampaignItem,
+  type CampaignSection,
+  type DefaultCampaignTerms,
+  type OrderItem,
+  type Product,
+} from "@/db/schema";
+import { DEFAULT_TERMS_KEY, FALLBACK_CAMPAIGN_TERMS } from "./constants";
+
+/** Форматирует название закупки с её номером: «Детские кроссовки, закупка 1» */
+export function formatCampaignTitle(c: Pick<Campaign, "title" | "campaignNumber">) {
+  const num = c.campaignNumber || 1;
+  return `${c.title}, закупка ${num}`;
+}
+
+/** Получение общих условий закупки, заданных один раз в настройках */
+export async function getDefaultCampaignTerms(): Promise<DefaultCampaignTerms> {
+  const [row] = await db.select().from(settings).where(eq(settings.key, DEFAULT_TERMS_KEY)).limit(1);
+  if (!row || !row.value || typeof row.value !== "object") {
+    return FALLBACK_CAMPAIGN_TERMS;
+  }
+  return {
+    ...FALLBACK_CAMPAIGN_TERMS,
+    ...(row.value as Partial<DefaultCampaignTerms>),
+  };
+}
+
+/** Возвращает итоговые условия закупки (индивидуальные или общие из настроек) */
+export function resolveCampaignTerms(c: Campaign, defaults: DefaultCampaignTerms): DefaultCampaignTerms {
+  if (c.useCustomTerms) {
+    return {
+      deliveryMethods: c.deliveryMethods.length ? c.deliveryMethods : defaults.deliveryMethods,
+      deliveryInfo: c.deliveryInfo || defaults.deliveryInfo,
+      refundRules: c.refundRules || defaults.refundRules,
+      estimatedDelivery: c.estimatedDelivery || defaults.estimatedDelivery,
+      supplierInfo: c.supplierInfo || defaults.supplierInfo,
+      paymentInstructions: c.paymentInstructions || defaults.paymentInstructions,
+      faq: c.faq.length ? c.faq : defaults.faq,
+    };
+  }
+  return {
+    deliveryMethods: c.deliveryMethods.length ? c.deliveryMethods : defaults.deliveryMethods,
+    deliveryInfo: c.deliveryInfo.trim() || defaults.deliveryInfo,
+    refundRules: c.refundRules.trim() || defaults.refundRules,
+    estimatedDelivery: c.estimatedDelivery.trim() || defaults.estimatedDelivery,
+    supplierInfo: c.supplierInfo.trim() || defaults.supplierInfo,
+    paymentInstructions: c.paymentInstructions.trim() || defaults.paymentInstructions,
+    faq: c.faq.length ? c.faq : defaults.faq,
+  };
+}
+
+/* --------------------- независимый каталог (склад) товаров --------------------- */
+
+export async function listProducts(q?: string, categoryId?: number): Promise<Product[]> {
+  const conds = [];
+  if (q?.trim()) {
+    const like = `%${q.trim().replace(/[%_]/g, "")}%`;
+    conds.push(ilike(products.title, like));
+  }
+  if (categoryId) {
+    conds.push(eq(products.categoryId, categoryId));
+  }
+  return db
+    .select()
+    .from(products)
+    .where(conds.length ? and(...conds) : undefined)
+    .orderBy(desc(products.updatedAt), desc(products.id));
+}
+
+export async function getProductById(id: number): Promise<Product | null> {
+  const [row] = await db.select().from(products).where(eq(products.id, id)).limit(1);
+  return row ?? null;
+}
+
+/* ------------------------ товары внутри закупки ------------------------ */
 
 export async function getCampaignSections(campaignId: number): Promise<CampaignSection[]> {
-  return db.select().from(campaignSections).where(eq(campaignSections.campaignId, campaignId)).orderBy(asc(campaignSections.sortOrder), asc(campaignSections.id));
+  return db
+    .select()
+    .from(campaignSections)
+    .where(eq(campaignSections.campaignId, campaignId))
+    .orderBy(asc(campaignSections.sortOrder), asc(campaignSections.id));
 }
 
 /** Группировка товаров по подкатегориям; товары без раздела идут в конец без заголовка */
@@ -32,7 +117,7 @@ export async function getCampaignItems(campaignId: number, opts: { all?: boolean
 }
 
 /** Количество товаров и диапазон цен по закупкам — для карточек в каталоге */
-export async function getItemSummaries(ids: number[]): Promise<Map<number, ItemSummary>> {
+export async function getItemSummaries(ids: number[]): Promise> {
   const map = new Map<number, ItemSummary>();
   if (!ids.length) return map;
   const rows = await db
@@ -49,7 +134,7 @@ export async function getItemSummaries(ids: number[]): Promise<Map<number, ItemS
   return map;
 }
 
-/** campaigns.unit_price хранит минимальную цену каталога — по ней работают фильтр и сортировка по цене */
+/** campaigns.unit_price хранит минимальную цену каталога */
 export async function syncCampaignPrice(campaignId: number) {
   const [r] = await db
     .select({ min: sql<number | null>`min(${campaignItems.price})::int` })
@@ -61,7 +146,7 @@ export async function syncCampaignPrice(campaignId: number) {
     .where(eq(campaigns.id, campaignId));
 }
 
-export async function getOrderLines(orderIds: number[]): Promise<Map<number, OrderItem[]>> {
+export async function getOrderLines(orderIds: number[]): Promise> {
   const map = new Map<number, OrderItem[]>();
   if (!orderIds.length) return map;
   const rows = await db.select().from(orderItems).where(inArray(orderItems.orderId, orderIds)).orderBy(asc(orderItems.id));
@@ -83,11 +168,6 @@ export function linesSummary(lines: OrderItem[] | undefined, max = 2) {
   return lines.length > max ? `${head} и ещё ${lines.length - max}` : head;
 }
 
-/**
- * Перенос данных со старой модели «закупка = один товар»:
- * для закупок без каталога создаётся один товар, для заказов без позиций — одна позиция.
- * Безопасно запускать повторно.
- */
 export async function backfillCatalog() {
   await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(7421001)`);
