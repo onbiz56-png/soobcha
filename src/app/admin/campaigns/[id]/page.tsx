@@ -17,12 +17,18 @@ import { getCampaignItems, getCampaignSections, getOrderLines, linesSummary, lis
 import { CAMPAIGN_STATUSES, type CampaignStatus } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
 import { getCategories } from "@/lib/queries";
-import CampaignForm, { toMskInput } from "@/components/CampaignForm";
+import CampaignForm from "@/components/CampaignForm";
 import ItemsAdmin from "@/components/ItemsAdmin";
 import OrderAdminTable from "@/components/OrderAdminTable";
 import ProgressBar from "@/components/ProgressBar";
 
 export const dynamic = "force-dynamic";
+
+function toMskInput(d: Date | string | null | undefined) {
+  const date = d instanceof Date ? d : d ? new Date(d) : new Date();
+  const safe = Number.isNaN(date.getTime()) ? new Date() : date;
+  return new Date(safe.getTime() + 3 * 3600000).toISOString().slice(0, 16);
+}
 
 export default async function AdminCampaignPage({
   params,
