@@ -117,7 +117,7 @@ export async function getCampaignItems(campaignId: number, opts: { all?: boolean
 }
 
 /** Количество товаров и диапазон цен по закупкам — для карточек в каталоге */
-export async function getItemSummaries(ids: number[]): Promise> {
+export async function getItemSummaries(ids: number[]) {
   const map = new Map<number, ItemSummary>();
   if (!ids.length) return map;
   const rows = await db
@@ -145,7 +145,8 @@ export async function syncCampaignPrice(campaignId: number) {
     .set({ unitPrice: r?.min ?? 0, updatedAt: new Date() })
     .where(eq(campaigns.id, campaignId));
 }
-export async function getOrderLines(orderIds: number[]): Promise> {
+
+export async function getOrderLines(orderIds: number[]) {
   const map = new Map<number, OrderItem[]>();
   if (!orderIds.length) return map;
   const rows = await db.select().from(orderItems).where(inArray(orderItems.orderId, orderIds)).orderBy(asc(orderItems.id));
