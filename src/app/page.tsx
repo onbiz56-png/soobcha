@@ -14,10 +14,10 @@ const steps = [
   { n: "4", t: "Получите заказ", d: "Самовывоз, пункт выдачи, почта или транспортная компания." },
 ];
 
-const grid3Style = {
-  display: "grid",
-  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-  gap: "0.65rem",
+const list1ColStyle = {
+  display: "flex",
+  flexDirection: "column" as const,
+  gap: "0.75rem",
 };
 
 export default async function HomePage() {
@@ -42,7 +42,7 @@ export default async function HomePage() {
           <Link href="/catalog?status=open" className="text-sm font-semibold text-olive hover:underline">Все закупки →</Link>
         </div>
         {open.length ? (
-          <div style={grid3Style}>{open.map(card)}</div>
+          <div style={list1ColStyle}>{open.map(card)}</div>
         ) : (
           <p className="card p-8 text-center text-muted">Сейчас нет открытых закупок. Загляните позже — мы готовим новые.</p>
         )}
@@ -75,7 +75,7 @@ export default async function HomePage() {
             </div>
             <Link href="/catalog?status=open&sort=ending" className="text-sm font-semibold text-olive hover:underline">Смотреть все →</Link>
           </div>
-          <div style={grid3Style}>{ending.map(card)}</div>
+          <div style={list1ColStyle}>{ending.map(card)}</div>
         </section>
       )}
 
