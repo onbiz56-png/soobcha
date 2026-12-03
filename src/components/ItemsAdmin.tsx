@@ -37,7 +37,6 @@ export default function ItemsAdmin({
   const nextSort = items.reduce((m, i) => Math.max(m, i.sortOrder), 0) + 10;
   const nextSectionSort = sections.reduce((m, s) => Math.max(m, s.sortOrder), 0) + 10;
 
-  // П. 2: Перетаскивание карточек бегунком (drag-and-drop)
   function handleDrop(targetId: number) {
     if (dragId == null || dragId === targetId) return;
     const fromIdx = items.findIndex((i) => i.id === dragId);
@@ -89,7 +88,6 @@ export default function ItemsAdmin({
         </div>
       </div>
 
-      {/* Модальный / раскрывающийся блок выбора готовых товаров со склада (п. 4) */}
       {libraryOpen && (
         <div className="card space-y-4 border-2 border-olive p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -104,6 +102,7 @@ export default function ItemsAdmin({
           <div className="grid max-h-96 gap-3 overflow-y-auto sm:grid-cols-3">
             {filteredLibrary.map((p) => {
               const checked = selectedProdIds.includes(p.id);
+              const prodImgs = Array.isArray(p.images) ? p.images : [];
               return (
                 <label
                   key={p.id}
@@ -118,7 +117,7 @@ export default function ItemsAdmin({
                     className="h-4 w-4 accent-[#73765d]"
                   />
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {p.images[0] && <img src={p.images[0]} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover" />}
+                  {prodImgs[0] && <img src={prodImgs[0]} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover" />}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">{p.title}</p>
                     <p className="text-xs text-muted">{formatMoney(p.price)}</p>
@@ -141,7 +140,6 @@ export default function ItemsAdmin({
         </div>
       )}
 
-      {/* Подкатегории внутри закупки */}
       <details className="card p-4">
         <summary className="cursor-pointer text-sm font-medium">Разделы внутри закупки ({sections.length})</summary>
         <div className="mt-3 space-y-3 border-t border-line pt-3">
@@ -172,63 +170,65 @@ export default function ItemsAdmin({
         <p className="rounded-xl bg-beige px-4 py-3 text-sm">В каталоге пока нет товаров. Выберите их со склада выше или создайте новый товар ниже.</p>
       )}
 
-      {/* П. 2: Сетка по 3 товара в строке с перетаскиванием бегунком */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {items.map((it, idx) => (
-          <div
-            key={it.id}
-            draggable
-            onDragStart={() => setDragId(it.id)}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={() => handleDrop(it.id)}
-            className={`card flex flex-col justify-between p-3 transition ${
-              dragId === it.id ? "opacity-50 ring-2 ring-olive" : ""
-            }`}
-          >
-            <div>
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <span
-                  title="Потяните, чтобы изменить порядок"
-                  className="cursor-grab select-none rounded bg-beige px-2 py-0.5 text-xs font-bold text-muted active:cursor-grabbing"
-                >
-                  ⋮⋮ #{idx + 1}
-                </span>
-                <div className="flex items-center gap-1">
-                  {!it.isActive && <span className="badge text-[10px]">Скрыт</span>}
-                  <button
-                    type="button"
-                    onClick={() => setEditingId(editingId === it.id ? null : it.id)}
-                    className="btn btn-outline !min-h-7 !px-2.5 !py-1 text-xs"
+      <div className="grid-cards-3">
+        {items.map((it, idx) => {
+          const itemImgs = Array.isArray(it.images) ? it.images : [];
+          const itemVars = Array.isArray(it.variants) ? it.variants : [];
+          return (
+            <div
+              key={it.id}
+              draggable
+              onDragStart={() => setDragId(it.id)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => handleDrop(it.id)}
+              className={`card flex flex-col justify-between p-3 transition ${
+                dragId === it.id ? "opacity-50 ring-2 ring-olive" : ""
+              }`}
+            >
+              <div>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span
+                    title="Потяните, чтобы изменить порядок"
+                    className="cursor-grab select-none rounded bg-beige px-2 py-0.5 text-xs font-bold text-muted active:cursor-grabbing"
                   >
-                    {editingId === it.id ? "Свернуть" : "Изменить"}
-                  </button>
+                    ⋮⋮ #{idx + 1}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {!it.isActive && <span className="badge text-[10px]">Скрыт</span>}
+                    <button
+                      type="button"
+                      onClick={() => setEditingId(editingId === it.id ? null : it.id)}
+                      className="btn btn-outline !min-h-7 !px-2.5 !py-1 text-xs"
+                    >
+                      {editingId === it.id ? "Свернуть" : "Изменить"}
+                    </button>
+                  </div>
                 </div>
+
+                {itemImgs[0] && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={itemImgs[0]} alt="" className="mb-2 aspect-square w-full rounded-lg object-cover" />
+                )}
+                <h3 className="line-clamp-2 text-sm font-medium">{it.title}</h3>
+                <p className="mt-1 text-sm font-semibold">{formatMoney(it.price)}</p>
+                {itemVars.length > 0 && (
+                  <p className="mt-1 truncate text-xs text-muted">{it.variantLabel}: {itemVars.join(", ")}</p>
+                )}
               </div>
 
-              {it.images[0] && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={it.images[0]} alt="" className="mb-2 aspect-square w-full rounded-lg object-cover" />
-              )}
-              <h3 className="line-clamp-2 text-sm font-medium">{it.title}</h3>
-              <p className="mt-1 text-sm font-semibold">{formatMoney(it.price)}</p>
-              {it.variants.length > 0 && (
-                <p className="mt-1 truncate text-xs text-muted">{it.variantLabel}: {it.variants.join(", ")}</p>
-              )}
+              <div className="mt-3 flex items-center justify-between border-t border-line pt-2">
+                <span className="text-[11px] text-muted">Фото: {itemImgs.length}</span>
+                <form action={deleteItemAction}>
+                  <input type="hidden" name="campaignId" value={campaignId} />
+                  <input type="hidden" name="id" value={it.id} />
+                  <button className="text-xs text-[#8a3a28] hover:underline">Убрать</button>
+                </form>
+              </div>
             </div>
-
-            <div className="mt-3 flex items-center justify-between border-t border-line pt-2">
-              <span className="text-[11px] text-muted">Фото: {it.images.length}</span>
-              <form action={deleteItemAction}>
-                <input type="hidden" name="campaignId" value={campaignId} />
-                <input type="hidden" name="id" value={it.id} />
-                <button className="text-xs text-[#8a3a28] hover:underline">Убрать</button>
-              </form>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
-      {/* Окно редактирования выбранного товара */}
       {editingId && (() => {
         const target = items.find((x) => x.id === editingId);
         if (!target) return null;
@@ -243,7 +243,6 @@ export default function ItemsAdmin({
         );
       })()}
 
-      {/* Создание нового товара */}
       <details className="card p-4" open={!items.length}>
         <summary className="cursor-pointer font-medium text-olive">+ Создать новый товар</summary>
         <div className="mt-4 border-t border-line pt-4">
