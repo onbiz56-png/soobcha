@@ -16,8 +16,8 @@ const steps = [
 
 const grid3Style = {
   display: "grid",
-  gridTemplateColumns: "repeat(auto-fill, minmax(290px, 1fr))",
-  gap: "1.25rem",
+  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+  gap: "0.65rem",
 };
 
 export default async function HomePage() {
