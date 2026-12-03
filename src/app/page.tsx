@@ -36,7 +36,7 @@ export default async function HomePage() {
           <Link href="/catalog?status=open" className="text-sm font-semibold text-olive hover:underline">Все закупки →</Link>
         </div>
         {open.length ? (
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">{open.map(card)}</div>
+          <div className="grid-cards-3">{open.map(card)}</div>
         ) : (
           <p className="card p-8 text-center text-muted">Сейчас нет открытых закупок. Загляните позже — мы готовим новые.</p>
         )}
@@ -69,7 +69,7 @@ export default async function HomePage() {
             </div>
             <Link href="/catalog?status=open&sort=ending" className="text-sm font-semibold text-olive hover:underline">Смотреть все →</Link>
           </div>
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">{ending.map(card)}</div>
+          <div className="grid-cards-3">{ending.map(card)}</div>
         </section>
       )}
 
