@@ -34,10 +34,14 @@ export default async function AdminCampaignPage({
   const { id } = await params;
   const { saved } = await searchParams;
   const user = await requireStaff();
-  const v = await getCampaignById(Number(id));
+  const numId = Number(id);
+  if (!Number.isFinite(numId)) notFound();
+
+  const v = await getCampaignById(numId);
   if (!v) notFound();
   if (user.role !== "admin" && v.c.organizerId !== user.id) redirect("/admin");
   const { c } = v;
+
   const [cats, orgs, rows, items, sections, brandOptions, libraryProducts] = await Promise.all([
     getCategories(),
     db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.role, ["admin", "organizer"])),
@@ -52,8 +56,10 @@ export default async function AdminCampaignPage({
     getBrandOptions(),
     listProducts(),
   ]);
-  const lines = await getOrderLines(rows.map((r) => r.o.id));
+
+  const lines = rows.length ? await getOrderLines(rows.map((r) => r.o.id)) : new Map();
   const joined = rows.filter((r) => r.o.status === "joined").length;
+  const endsAtTime = c.endsAt instanceof Date ? c.endsAt.getTime() : c.endsAt ? new Date(c.endsAt).getTime() : Date.now();
 
   return (
     <div className="space-y-8">
@@ -68,9 +74,9 @@ export default async function AdminCampaignPage({
 
       <section className="card space-y-4 p-5">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="badge badge-olive">{CAMPAIGN_STATUSES[c.status as CampaignStatus]}</span>
+          <span className="badge badge-olive">{CAMPAIGN_STATUSES[c.status as CampaignStatus] ?? c.status}</span>
           {c.archivedAt && <span className="badge">В архиве</span>}
-          <span className="text-sm text-muted">Окончание сбора: {formatDate(c.endsAt, true)} МСК · продлений: {c.extensionCount}</span>
+          <span className="text-sm text-muted">Окончание сбора: {formatDate(c.endsAt, true)} МСК · продлений: {c.extensionCount ?? 0}</span>
         </div>
         <ProgressBar percent={v.percent} reached={v.goalReached} />
         <p className="text-sm">{v.progressText} · {v.remainingText}</p>
@@ -114,7 +120,7 @@ export default async function AdminCampaignPage({
               <input type="hidden" name="id" value={c.id} />
               <div>
                 <label className="label" htmlFor="ext2">Продлить до (МСК)</label>
-                <input id="ext2" type="datetime-local" name="endsAt" required defaultValue={toMskInput(new Date(c.endsAt.getTime() + 3 * 86400000))} className="input" />
+                <input id="ext2" type="datetime-local" name="endsAt" required defaultValue={toMskInput(new Date(endsAtTime + 3 * 86400000))} className="input" />
               </div>
               <button className="btn btn-outline">Продлить</button>
             </form>
