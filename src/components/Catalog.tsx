@@ -7,6 +7,12 @@ import CampaignCard from "./CampaignCard";
 
 export type CatalogParams = { q?: string; category?: string; status?: string; sort?: string };
 
+const grid3Style = {
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fill, minmax(290px, 1fr))",
+  gap: "1.25rem",
+};
+
 export default async function Catalog({
   params,
   fixedCategory,
@@ -110,7 +116,7 @@ export default async function Catalog({
       <div>
         <p className="mb-3 text-xs text-muted">Найдено закупок: {views.length}</p>
         {views.length ? (
-          <div className="grid-cards-3">
+          <div style={grid3Style}>
             {views.map((v) => (
               <CampaignCard key={v.c.id} v={v} serverNow={now} isFav={favs.has(v.c.id)} loggedIn={!!user} />
             ))}
