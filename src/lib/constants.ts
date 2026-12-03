@@ -1,3 +1,7 @@
+import type { DefaultCampaignTerms } from "@/db/schema";
+
+export const MAX_PRODUCT_IMAGES = 15;
+
 export const CAMPAIGN_STATUSES = {
   draft: "Черновик",
   scheduled: "Запланирована",
@@ -71,3 +75,15 @@ export const ROLES = {
 
 export const DEFAULT_PAYMENT_TEXT =
   "Реквизиты для оплаты вам направит организатор в ближайшее время. Оплатите заказ и нажмите «Я оплатил(а)» в личном кабинете.";
+
+export const DEFAULT_TERMS_KEY = "default_campaign_terms";
+
+export const FALLBACK_CAMPAIGN_TERMS: DefaultCampaignTerms = {
+  deliveryMethods: ["pickup", "pvz", "post", "tk"],
+  deliveryInfo: "",
+  refundRules: "",
+  estimatedDelivery: "",
+  supplierInfo: "",
+  paymentInstructions: DEFAULT_PAYMENT_TEXT,
+  faq: [],
+};
