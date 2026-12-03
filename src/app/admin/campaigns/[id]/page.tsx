@@ -13,7 +13,7 @@ import {
 import { requireStaff } from "@/lib/auth";
 import { getCampaignById } from "@/lib/campaigns";
 import { getBrandOptions } from "@/lib/brands";
-import { getCampaignItems, getCampaignSections, getOrderLines, linesSummary } from "@/lib/catalog";
+import { getCampaignItems, getCampaignSections, getOrderLines, linesSummary, listProducts } from "@/lib/catalog";
 import { CAMPAIGN_STATUSES, type CampaignStatus } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
 import { getCategories } from "@/lib/queries";
@@ -38,7 +38,7 @@ export default async function AdminCampaignPage({
   if (!v) notFound();
   if (user.role !== "admin" && v.c.organizerId !== user.id) redirect("/admin");
   const { c } = v;
-  const [cats, orgs, rows, items, sections, brandOptions] = await Promise.all([
+  const [cats, orgs, rows, items, sections, brandOptions, libraryProducts] = await Promise.all([
     getCategories(),
     db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.role, ["admin", "organizer"])),
     db
@@ -50,6 +50,7 @@ export default async function AdminCampaignPage({
     getCampaignItems(c.id, { all: true }),
     getCampaignSections(c.id),
     getBrandOptions(),
+    listProducts(),
   ]);
   const lines = await getOrderLines(rows.map((r) => r.o.id));
   const joined = rows.filter((r) => r.o.status === "joined").length;
@@ -59,10 +60,10 @@ export default async function AdminCampaignPage({
       <div>
         <Link href="/admin/campaigns" className="text-sm text-muted hover:text-olive">← Все закупки</Link>
         <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-3xl md:text-4xl">{c.title}</h1>
+          <h1 className="text-3xl md:text-4xl">{v.displayTitle}</h1>
           <Link href={`/campaigns/${c.slug}`} className="btn btn-outline btn-sm">Открыть на сайте</Link>
         </div>
-        {saved && <p className="mt-3 rounded-xl bg-beige px-4 py-3 text-sm">Закупка создана. Теперь добавьте товары в её каталог — блок «Каталог закупки» ниже.</p>}
+        {saved && <p className="mt-3 rounded-xl bg-beige px-4 py-3 text-sm">Закупка создана. Теперь выберите товары со склада или создайте новые в блоке «Каталог закупки» ниже.</p>}
       </div>
 
       <section className="card space-y-4 p-5">
@@ -77,7 +78,7 @@ export default async function AdminCampaignPage({
         {v.pendingDecision && (
           <div className="rounded-xl border border-olive p-4">
             <h2 className="text-lg">Срок вышел, цель не набрана</h2>
-            <p className="mt-1 text-sm text-muted">Продлите сбор или закройте закупку: она уйдёт в архив, заказы будут отменены, покупатели получат уведомление.</p>
+            <p className="mt-1 text-sm text-muted">Продлите сбор или закройте закупку.</p>
             <div className="mt-3 flex flex-wrap items-end gap-4">
               <form action={extendCampaignAction} className="flex flex-wrap items-end gap-2">
                 <input type="hidden" name="id" value={c.id} />
@@ -130,9 +131,6 @@ export default async function AdminCampaignPage({
             <button className="btn btn-outline">{c.archivedAt ? "Вернуть из архива" : "В архив"}</button>
           </form>
         </div>
-        <p className="text-xs text-muted">
-          Смена статуса «Закупка у поставщика», «В пути» и «Готова к получению» автоматически обновляет оплаченные заказы и уведомляет покупателей. Отмена закупки отменяет заказы; для оплаченных оформляется возврат.
-        </p>
       </section>
 
       <section>
@@ -140,10 +138,16 @@ export default async function AdminCampaignPage({
           <h2 className="text-2xl">Участники и оплаты ({rows.length})</h2>
           <a href={`/api/admin/export?campaignId=${c.id}`} className="btn btn-outline btn-sm">Выгрузить CSV</a>
         </div>
-        <OrderAdminTable rows={rows.map((r) => ({ o: r.o, title: c.title, email: r.email, summary: linesSummary(lines.get(r.o.id), 10) }))} showCampaign={false} />
+        <OrderAdminTable rows={rows.map((r) => ({ o: r.o, title: v.displayTitle, email: r.email, summary: linesSummary(lines.get(r.o.id), 10) }))} showCampaign={false} />
       </section>
 
-      <ItemsAdmin campaignId={c.id} items={items} sections={sections} />
+      <ItemsAdmin
+        campaignId={c.id}
+        items={items}
+        sections={sections}
+        categories={cats}
+        libraryProducts={libraryProducts}
+      />
 
       <section>
         <h2 className="mb-3 text-2xl">Редактирование закупки</h2>
