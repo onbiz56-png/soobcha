@@ -8,7 +8,11 @@ import { DELIVERY_METHODS, GOAL_TYPES, MAX_PRODUCT_IMAGES } from "@/lib/constant
 import ActionForm from "./ActionForm";
 import ImageField from "./ImageField";
 
-export const toMskInput = (d: Date) => new Date(d.getTime() + 3 * 3600000).toISOString().slice(0, 16);
+export const toMskInput = (d: Date | string | null | undefined) => {
+  const date = d instanceof Date ? d : d ? new Date(d) : new Date();
+  const safe = Number.isNaN(date.getTime()) ? new Date() : date;
+  return new Date(safe.getTime() + 3 * 3600000).toISOString().slice(0, 16);
+};
 
 export default function CampaignForm({
   campaign,
@@ -26,6 +30,11 @@ export default function CampaignForm({
   const c = campaign;
   const isDraft = !c || c.status === "draft";
   const [useCustomTerms, setUseCustomTerms] = useState(c?.useCustomTerms ?? false);
+
+  const safeImages = Array.isArray(c?.images) ? c.images : [];
+  const safeSpecs = Array.isArray(c?.specs) ? c.specs : [];
+  const safeMethods = Array.isArray(c?.deliveryMethods) ? c.deliveryMethods : [];
+  const safeFaq = Array.isArray(c?.faq) ? c.faq : [];
 
   return (
     <ActionForm action={saveCampaignAction} submit="Сохранить" hideSubmit className="space-y-6">
@@ -94,10 +103,10 @@ export default function CampaignForm({
           <label className="label" htmlFor="description">Описание</label>
           <textarea id="description" name="description" defaultValue={c?.description} rows={4} className="input" />
         </div>
-        <ImageField name="images" label="Обложка и фотографии закупки" defaultValue={c?.images.join("\n")} multiline max={MAX_PRODUCT_IMAGES} />
+        <ImageField name="images" label="Обложка и фотографии закупки" defaultValue={safeImages.join("\n")} multiline max={MAX_PRODUCT_IMAGES} />
         <div>
           <label className="label" htmlFor="specs">Характеристики</label>
-          <textarea id="specs" name="specs" defaultValue={c?.specs.map((s) => `${s.name}: ${s.value}`).join("\n")} rows={3} className="input" />
+          <textarea id="specs" name="specs" defaultValue={safeSpecs.map((s) => `${s.name}: ${s.value}`).join("\n")} rows={3} className="input" />
           <p className="hint">По одной в строке: «Название: значение»</p>
         </div>
       </fieldset>
@@ -148,7 +157,6 @@ export default function CampaignForm({
         </label>
       </fieldset>
 
-      {/* П. 3: Условия закупки теперь берутся из общих настроек автоматически */}
       <fieldset className="card space-y-4 p-5">
         <legend className="serif px-2 text-xl">Условия закупки</legend>
         <label className="flex items-center gap-3 text-sm">
@@ -169,7 +177,7 @@ export default function CampaignForm({
               <div className="flex flex-wrap gap-4">
                 {Object.entries(DELIVERY_METHODS).map(([k, v]) => (
                   <label key={k} className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" name="deliveryMethods" value={k} defaultChecked={c ? c.deliveryMethods.includes(k) : true} className="h-4 w-4 accent-[#73765d]" /> {v}
+                    <input type="checkbox" name="deliveryMethods" value={k} defaultChecked={c ? safeMethods.includes(k) : true} className="h-4 w-4 accent-[#73765d]" /> {v}
                   </label>
                 ))}
               </div>
@@ -196,7 +204,7 @@ export default function CampaignForm({
             </div>
             <div>
               <label className="label" htmlFor="faq">Вопросы и ответы</label>
-              <textarea id="faq" name="faq" defaultValue={c?.faq.map((f) => `${f.q} | ${f.a}`).join("\n")} rows={3} className="input" />
+              <textarea id="faq" name="faq" defaultValue={safeFaq.map((f) => `${f.q} | ${f.a}`).join("\n")} rows={3} className="input" />
             </div>
           </div>
         )}
