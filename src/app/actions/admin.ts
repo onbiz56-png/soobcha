@@ -1,14 +1,37 @@
 "use server";
 
-import { and, eq, ne, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { banners, campaignItems, campaignSections, campaigns, categories, orders, supportTickets, users, type Faq, type Spec } from "@/db/schema";
+import {
+  banners,
+  campaignItems,
+  campaignSections,
+  campaigns,
+  categories,
+  orders,
+  products,
+  settings,
+  supportTickets,
+  users,
+  type DefaultCampaignTerms,
+  type Faq,
+  type Spec,
+  type VariantConfig,
+} from "@/db/schema";
 import { requireAdmin, requireStaff } from "@/lib/auth";
-import { syncCampaignPrice } from "@/lib/catalog";
+import { formatCampaignTitle, getDefaultCampaignTerms, syncCampaignPrice } from "@/lib/catalog";
 import { checkGoal, requestPayments, setCampaignStatus, setOrderStatus } from "@/lib/campaigns";
-import { CAMPAIGN_STATUSES, DELIVERY_METHODS, ORDER_STATUSES, type CampaignStatus, type OrderStatus } from "@/lib/constants";
+import {
+  CAMPAIGN_STATUSES,
+  DEFAULT_TERMS_KEY,
+  DELIVERY_METHODS,
+  MAX_PRODUCT_IMAGES,
+  ORDER_STATUSES,
+  type CampaignStatus,
+  type OrderStatus,
+} from "@/lib/constants";
 import { descendantIds, MAX_CATEGORY_DEPTH, pathTo } from "@/lib/category-tree";
 import { slugify } from "@/lib/format";
 import { audit, notifyMany, notifyUser } from "@/lib/notify";
@@ -26,6 +49,58 @@ const parseMsk = (s: string) => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 
+function parseSpecs(raw: string): Spec[] {
+  return lines(raw).map((l) => {
+    const i = l.indexOf(":");
+    return i > 0 ? { name: l.slice(0, i).trim(), value: l.slice(i + 1).trim() } : { name: l, value: "" };
+  });
+}
+
+function parseFaq(raw: string): Faq[] {
+  return lines(raw)
+    .map((l) => {
+      const i = l.indexOf("|");
+      return i > 0 ? { q: l.slice(0, i).trim(), a: l.slice(i + 1).trim() } : null;
+    })
+    .filter((x): x is Faq => !!x);
+}
+
+/** Разбор конфигураций цветов и привязанных к ним фото */
+function parseVariantConfigs(fd: FormData, allImages: string[]): { variants: string[]; variantConfigs: VariantConfig[] } {
+  const rawJson = str(fd, "variantConfigsJson");
+  if (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (Array.isArray(parsed)) {
+        const imgSet = new Set(allImages);
+        const configs: VariantConfig[] = parsed
+          .map((item): VariantConfig | null => {
+            const name = String(item?.name ?? "").trim();
+            if (!name) return null;
+            const colorHex = item?.colorHex ? String(item.colorHex).trim() : undefined;
+            const images = Array.isArray(item?.images)
+              ? item.images.map(String).filter((url: string) => imgSet.has(url))
+              : [];
+            const price = item?.price != null && Number(item.price) > 0 ? Math.round(Number(item.price)) : null;
+            return { name, colorHex, images, price };
+          })
+          .filter((x): x is VariantConfig => x !== null);
+        return {
+          variants: configs.map((c) => c.name),
+          variantConfigs: configs,
+        };
+      }
+    } catch {
+      // fallback на текстовое поле ниже
+    }
+  }
+  const variants = Array.from(new Set(str(fd, "variants").split(/[\n,]/).map((v) => v.trim()).filter(Boolean)));
+  return {
+    variants,
+    variantConfigs: variants.map((name) => ({ name, images: [] })),
+  };
+}
+
 async function assertManage(campaignId: number) {
   const user = await requireStaff();
   if (user.role !== "admin") {
@@ -33,6 +108,36 @@ async function assertManage(campaignId: number) {
     if (!c || c.o !== user.id) redirect("/admin");
   }
   return user;
+}
+
+/* --------------------- общие условия закупки (п. 3) --------------------- */
+
+export async function saveDefaultTermsAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireAdmin();
+  const methods = fd.getAll("deliveryMethods").map(String).filter((m) => m in DELIVERY_METHODS);
+  if (!methods.length) return { error: "Выберите хотя бы один способ получения по умолчанию" };
+
+  const terms: DefaultCampaignTerms = {
+    deliveryMethods: methods,
+    deliveryInfo: str(fd, "deliveryInfo"),
+    refundRules: str(fd, "refundRules"),
+    estimatedDelivery: str(fd, "estimatedDelivery"),
+    supplierInfo: str(fd, "supplierInfo"),
+    paymentInstructions: str(fd, "paymentInstructions"),
+    faq: parseFaq(str(fd, "faq")),
+  };
+
+  await db
+    .insert(settings)
+    .values({ key: DEFAULT_TERMS_KEY, value: terms, updatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: settings.key,
+      set: { value: terms, updatedAt: new Date() },
+    });
+
+  await audit(user.id, "Обновлены общие условия закупок", "settings", DEFAULT_TERMS_KEY);
+  revalidatePath("/", "layout");
+  return { ok: "Общие условия закупок сохранены" };
 }
 
 /* ------------------------------- закупки -------------------------------- */
@@ -50,52 +155,66 @@ export async function saveCampaignAction(_: ActionState, fd: FormData): Promise<
   if (!endsAt) return { error: "Укажите дату окончания сбора" };
   if (endsAt <= startsAt) return { error: "Дата окончания должна быть позже даты начала" };
 
-  const specs: Spec[] = lines(str(fd, "specs"))
-    .map((l) => {
-      const i = l.indexOf(":");
-      return i > 0 ? { name: l.slice(0, i).trim(), value: l.slice(i + 1).trim() } : { name: l, value: "" };
-    });
-  const faq: Faq[] = lines(str(fd, "faq"))
-    .map((l) => {
-      const i = l.indexOf("|");
-      return i > 0 ? { q: l.slice(0, i).trim(), a: l.slice(i + 1).trim() } : null;
-    })
-    .filter((x): x is Faq => !!x);
-  const methods = fd.getAll("deliveryMethods").map(String).filter((m) => m in DELIVERY_METHODS);
+  const defaultTerms = await getDefaultCampaignTerms();
+  const useCustomTerms = !!fd.get("useCustomTerms");
+  const formMethods = fd.getAll("deliveryMethods").map(String).filter((m) => m in DELIVERY_METHODS);
+  // П. 3: Если способы получения не выбраны в самой закупке, берем из общих условий
+  const methods = formMethods.length ? formMethods : defaultTerms.deliveryMethods;
   if (!methods.length) return { error: "Выберите хотя бы один способ получения" };
 
+  // П. 5: Номер закупки (автоматически следующий по такому же названию, если не задан вручную)
+  let campaignNumber = intOrNull(str(fd, "campaignNumber")) || 0;
+  if (!campaignNumber) {
+    if (id) {
+      const [existing] = await db.select({ n: campaigns.campaignNumber }).from(campaigns).where(eq(campaigns.id, id)).limit(1);
+      campaignNumber = existing?.n || 1;
+    } else {
+      const [maxRow] = await db
+        .select({ maxN: sql<number | null>`max(${campaigns.campaignNumber})::int` })
+        .from(campaigns)
+        .where(ilike(campaigns.title, title));
+      campaignNumber = (maxRow?.maxN ?? 0) + 1;
+    }
+  }
+
+  const brandId = Number(fd.get("brandId")) || null;
+  const brandCategoryId = Number(fd.get("brandCategoryId")) || null;
+
   const values = {
+    campaignNumber,
     title,
     brand: str(fd, "brand"),
+    brandId,
+    brandCategoryId,
     shortDescription: str(fd, "shortDescription"),
     description: str(fd, "description"),
     categoryId: Number(fd.get("categoryId")) || null,
-    images: lines(str(fd, "images")).slice(0, 9),
-    specs,
+    images: lines(str(fd, "images")).slice(0, MAX_PRODUCT_IMAGES),
+    specs: parseSpecs(str(fd, "specs")),
     goalType: ["amount", "orders", "units"].includes(str(fd, "goalType")) ? str(fd, "goalType") : "amount",
     goalTarget,
     maxTarget: intOrNull(str(fd, "maxTarget")),
     startsAt,
     endsAt,
     closeOnGoal: !!fd.get("closeOnGoal"),
+    useCustomTerms,
     deliveryMethods: methods,
     deliveryInfo: str(fd, "deliveryInfo"),
     refundRules: str(fd, "refundRules"),
     estimatedDelivery: str(fd, "estimatedDelivery"),
     supplierInfo: str(fd, "supplierInfo"),
     paymentInstructions: str(fd, "paymentInstructions"),
-    faq,
+    faq: parseFaq(str(fd, "faq")),
     updatedAt: new Date(),
   };
 
   if (!id) {
-    let slug = slugify(title);
+    let slug = slugify(`${title}-${campaignNumber}`);
     const dup = await db.select({ id: campaigns.id }).from(campaigns).where(eq(campaigns.slug, slug)).limit(1);
     if (dup.length) slug = `${slug}-${Math.floor(Math.random() * 9000 + 1000)}`;
     const organizerId = user.role === "admin" ? Number(fd.get("organizerId")) || user.id : user.id;
-    // новая закупка всегда создаётся черновиком: сначала нужно наполнить её каталог товарами
     const [c] = await db.insert(campaigns).values({ ...values, unitPrice: 0, slug, organizerId, status: "draft" }).returning();
-    await audit(user.id, "Создана закупка", "campaign", c.id, title);
+    await audit(user.id, "Создана закупка", "campaign", c.id, formatCampaignTitle(c));
     redirect(`/admin/campaigns/${c.id}?saved=1`);
   }
 
@@ -105,7 +224,7 @@ export async function saveCampaignAction(_: ActionState, fd: FormData): Promise<
   const changes: string[] = [];
   if (prev.endsAt.getTime() !== endsAt.getTime()) changes.push("изменён срок окончания");
   if (prev.goalTarget !== goalTarget) changes.push(`цель ${prev.goalTarget} → ${goalTarget}`);
-  await audit(user.id, "Редактирование закупки", "campaign", id, changes.join("; ") || title);
+  await audit(user.id, "Редактирование закупки", "campaign", id, changes.join("; ") || `${title}, закупка ${campaignNumber}`);
   if (intent === "publish" && prev.status === "draft") {
     if (!(await hasActiveItems(id))) return { error: "Добавьте в каталог закупки хотя бы один товар — без этого её нельзя опубликовать" };
     await setCampaignStatus(id, startsAt > new Date() ? "scheduled" : "open", user.id, "(публикация)");
@@ -123,6 +242,115 @@ async function hasActiveItems(campaignId: number) {
   return (r?.n ?? 0) > 0;
 }
 
+/* --------------- склад отдельных товаров и сборка закупки (п. 4) --------------- */
+
+export async function saveProductAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireStaff();
+  const id = Number(fd.get("id")) || 0;
+  const title = str(fd, "title");
+  const price = intOrNull(str(fd, "price"));
+  const retailPrice = intOrNull(str(fd, "retailPrice"));
+  if (title.length < 2) return { error: "Укажите название товара" };
+  if (!price || price <= 0) return { error: "Укажите цену товара" };
+  if (retailPrice != null && retailPrice <= 0) return { error: "Розничная цена должна быть больше нуля" };
+
+  const images = lines(str(fd, "images")).slice(0, MAX_PRODUCT_IMAGES);
+  const { variants, variantConfigs } = parseVariantConfigs(fd, images);
+
+  const values = {
+    title,
+    description: str(fd, "description"),
+    categoryId: Number(fd.get("categoryId")) || null,
+    subcategoryId: Number(fd.get("subcategoryId")) || null,
+    images,
+    price,
+    retailPrice,
+    variantLabel: str(fd, "variantLabel") || "Цвет",
+    variants,
+    variantConfigs,
+    isActive: fd.has("isActive") ? !!fd.get("isActive") : true,
+    updatedAt: new Date(),
+  };
+
+  if (id) {
+    await db.update(products).set(values).where(eq(products.id, id));
+    // Синхронизируем изменения в черновиках закупок, где используется этот товар
+    await db
+      .update(campaignItems)
+      .set({
+        title: values.title,
+        description: values.description,
+        categoryId: values.categoryId,
+        subcategoryId: values.subcategoryId,
+        images: values.images,
+        price: values.price,
+        retailPrice: values.retailPrice,
+        variantLabel: values.variantLabel,
+        variants: values.variants,
+        variantConfigs: values.variantConfigs,
+      })
+      .where(eq(campaignItems.productId, id));
+  } else {
+    await db.insert(products).values(values);
+  }
+
+  await audit(user.id, id ? "Изменён товар в каталоге" : "Создан товар в каталоге", "product", id || title, `${title}, ${price} ₽`);
+  revalidatePath("/", "layout");
+  return { ok: id ? "Товар сохранён" : "Товар создан в каталоге" };
+}
+
+export async function deleteProductAction(fd: FormData) {
+  const user = await requireStaff();
+  const id = Number(fd.get("id"));
+  if (!id) return;
+  const del = await db.delete(products).where(eq(products.id, id)).returning({ title: products.title });
+  if (del.length) {
+    await audit(user.id, "Удалён товар из каталога", "product", id, del[0].title);
+  }
+  revalidatePath("/", "layout");
+}
+
+/** Массовое добавление готовых товаров со склада в конкретную закупку */
+export async function addProductsToCampaignAction(campaignId: number, productIds: number[], sectionId?: number | null) {
+  const user = await assertManage(campaignId);
+  if (!productIds.length) return { error: "Выберите хотя бы один товар" };
+
+  const selected = await db.select().from(products).where(inArray(products.id, productIds));
+  if (!selected.length) return { error: "Товары не найдены" };
+
+  const [maxSortRow] = await db
+    .select({ maxS: sql<number | null>`max(${campaignItems.sortOrder})::int` })
+    .from(campaignItems)
+    .where(eq(campaignItems.campaignId, campaignId));
+  let nextSort = (maxSortRow?.maxS ?? -10) + 10;
+
+  for (const p of selected) {
+    await db.insert(campaignItems).values({
+      campaignId,
+      productId: p.id,
+      sectionId: sectionId || null,
+      categoryId: p.categoryId,
+      subcategoryId: p.subcategoryId,
+      title: p.title,
+      description: p.description,
+      images: p.images.slice(0, MAX_PRODUCT_IMAGES),
+      price: p.price,
+      retailPrice: p.retailPrice,
+      variantLabel: p.variantLabel,
+      variants: p.variants,
+      variantConfigs: p.variantConfigs,
+      sortOrder: nextSort,
+      isActive: true,
+    });
+    nextSort += 10;
+  }
+
+  await syncCampaignPrice(campaignId);
+  await audit(user.id, "Добавлены товары из каталога в закупку", "campaign", campaignId, `Добавлено товаров: ${selected.length}`);
+  revalidatePath("/", "layout");
+  return { ok: `Добавлено товаров: ${selected.length}` };
+}
+
 /* ------------------------- каталог товаров закупки ------------------------- */
 
 export async function saveItemAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -136,40 +364,111 @@ export async function saveItemAction(_: ActionState, fd: FormData): Promise<Acti
   if (title.length < 2) return { error: "Укажите название товара" };
   if (!price || price <= 0) return { error: "Укажите цену товара" };
   if (retailPrice != null && retailPrice <= 0) return { error: "Розничная цена должна быть больше нуля" };
-  const variants = Array.from(new Set(str(fd, "variants").split(/[\n,]/).map((v) => v.trim()).filter(Boolean)));
+
+  const images = lines(str(fd, "images")).slice(0, MAX_PRODUCT_IMAGES);
+  const { variants, variantConfigs } = parseVariantConfigs(fd, images);
+
   let sectionId: number | null = Number(fd.get("sectionId")) || null;
   if (sectionId) {
-    // подкатегория должна принадлежать этой же закупке
-    const [sec] = await db.select({ id: campaignSections.id }).from(campaignSections).where(and(eq(campaignSections.id, sectionId), eq(campaignSections.campaignId, campaignId))).limit(1);
+    const [sec] = await db
+      .select({ id: campaignSections.id })
+      .from(campaignSections)
+      .where(and(eq(campaignSections.id, sectionId), eq(campaignSections.campaignId, campaignId)))
+      .limit(1);
     if (!sec) sectionId = null;
   }
+
+  const categoryId = Number(fd.get("categoryId")) || null;
+  const subcategoryId = Number(fd.get("subcategoryId")) || null;
+  const saveToLibrary = !!fd.get("saveToLibrary");
+
   const values = {
     sectionId,
+    categoryId,
+    subcategoryId,
     title,
     description: str(fd, "description"),
-    images: lines(str(fd, "images")).slice(0, 9),
+    images,
     price,
     retailPrice,
-    variantLabel: str(fd, "variantLabel") || "Вариант",
+    variantLabel: str(fd, "variantLabel") || "Цвет",
     variants,
+    variantConfigs,
     sortOrder: Number(fd.get("sortOrder")) || 0,
     isActive: !!fd.get("isActive"),
   };
+
   if (id) {
-    // товар должен принадлежать именно этой закупке
     const upd = await db
       .update(campaignItems)
       .set(values)
       .where(and(eq(campaignItems.id, id), eq(campaignItems.campaignId, campaignId)))
-      .returning({ id: campaignItems.id });
+      .returning({ id: campaignItems.id, productId: campaignItems.productId });
     if (!upd.length) return { error: "Товар не найден" };
+
+    // Если товар связан со складом — обновляем и шаблон на складе
+    if (upd[0].productId) {
+      await db
+        .update(products)
+        .set({
+          title: values.title,
+          description: values.description,
+          categoryId: values.categoryId,
+          subcategoryId: values.subcategoryId,
+          images: values.images,
+          price: values.price,
+          retailPrice: values.retailPrice,
+          variantLabel: values.variantLabel,
+          variants: values.variants,
+          variantConfigs: values.variantConfigs,
+          updatedAt: new Date(),
+        })
+        .where(eq(products.id, upd[0].productId));
+    }
   } else {
-    await db.insert(campaignItems).values({ ...values, campaignId });
+    let productId: number | null = Number(fd.get("productId")) || null;
+    // По умолчанию сохраняем новый товар и в общий склад товаров (п. 4), чтобы не вносить повторно
+    if (!productId && (saveToLibrary || !fd.has("skipLibrary"))) {
+      const [createdProd] = await db
+        .insert(products)
+        .values({
+          title: values.title,
+          description: values.description,
+          categoryId: values.categoryId,
+          subcategoryId: values.subcategoryId,
+          images: values.images,
+          price: values.price,
+          retailPrice: values.retailPrice,
+          variantLabel: values.variantLabel,
+          variants: values.variants,
+          variantConfigs: values.variantConfigs,
+        })
+        .returning({ id: products.id });
+      productId = createdProd?.id ?? null;
+    }
+    await db.insert(campaignItems).values({ ...values, campaignId, productId });
   }
+
   await syncCampaignPrice(campaignId);
   await audit(user.id, id ? "Изменён товар закупки" : "Добавлен товар в закупку", "campaign", campaignId, `${title}, ${price} ₽`);
   revalidatePath("/", "layout");
   return { ok: id ? "Товар сохранён" : "Товар добавлен" };
+}
+
+/** П. 2: Изменение порядка карточек товаров бегунком (drag-and-drop) */
+export async function reorderCampaignItemsAction(campaignId: number, orderedIds: number[]) {
+  const user = await assertManage(campaignId);
+  if (!orderedIds.length) return;
+  await db.transaction(async (tx) => {
+    for (let i = 0; i < orderedIds.length; i++) {
+      await tx
+        .update(campaignItems)
+        .set({ sortOrder: (i + 1) * 10 })
+        .where(and(eq(campaignItems.id, orderedIds[i]), eq(campaignItems.campaignId, campaignId)));
+    }
+  });
+  await audit(user.id, "Изменён порядок товаров", "campaign", campaignId);
+  revalidatePath("/", "layout");
 }
 
 export async function saveSectionAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -181,7 +480,11 @@ export async function saveSectionAction(_: ActionState, fd: FormData): Promise<A
   if (name.length < 2) return { error: "Укажите название подкатегории" };
   const sortOrder = Number(fd.get("sortOrder")) || 0;
   if (id) {
-    const upd = await db.update(campaignSections).set({ name, sortOrder }).where(and(eq(campaignSections.id, id), eq(campaignSections.campaignId, campaignId))).returning({ id: campaignSections.id });
+    const upd = await db
+      .update(campaignSections)
+      .set({ name, sortOrder })
+      .where(and(eq(campaignSections.id, id), eq(campaignSections.campaignId, campaignId)))
+      .returning({ id: campaignSections.id });
     if (!upd.length) return { error: "Подкатегория не найдена" };
   } else {
     await db.insert(campaignSections).values({ campaignId, name, sortOrder });
@@ -195,8 +498,10 @@ export async function deleteSectionAction(fd: FormData) {
   const campaignId = Number(fd.get("campaignId"));
   const id = Number(fd.get("id"));
   const user = await assertManage(campaignId);
-  // товары раздела не удаляются — они остаются в каталоге без подкатегории
-  const del = await db.delete(campaignSections).where(and(eq(campaignSections.id, id), eq(campaignSections.campaignId, campaignId))).returning({ name: campaignSections.name });
+  const del = await db
+    .delete(campaignSections)
+    .where(and(eq(campaignSections.id, id), eq(campaignSections.campaignId, campaignId)))
+    .returning({ name: campaignSections.name });
   if (!del.length) return;
   await audit(user.id, "Удалена подкатегория", "campaign", campaignId, del[0].name);
   revalidatePath("/", "layout");
@@ -206,7 +511,6 @@ export async function deleteItemAction(fd: FormData) {
   const campaignId = Number(fd.get("campaignId"));
   const id = Number(fd.get("id"));
   const user = await assertManage(campaignId);
-  // в оформленных заказах остаётся снимок названия и цены, поэтому удаление безопасно
   const del = await db
     .delete(campaignItems)
     .where(and(eq(campaignItems.id, id), eq(campaignItems.campaignId, campaignId)))
@@ -242,7 +546,7 @@ export async function extendCampaignAction(fd: FormData) {
   await notifyMany(
     parts.map((p) => p.u),
     {
-      title: `Срок закупки «${c.title}» продлён`,
+      title: `Срок закупки «${formatCampaignTitle(c)}» продлён`,
       body: `Новая дата окончания сбора: ${endsAt.toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short", timeZone: "Europe/Moscow" })} (МСК).`,
       link: `/campaigns/${c.slug}`,
     },
@@ -278,7 +582,7 @@ export async function requestPaymentsAction(fd: FormData) {
 export async function changeOrderStatusAction(fd: FormData) {
   const user = await requireStaff();
   const orderId = Number(fd.get("id"));
-  const status = str(fd, "status") as OrderStatus;
+  const status = str(fd.get("status") as OrderStatus);
   if (!(status in ORDER_STATUSES)) return;
   const [o] = await db.select({ campaignId: orders.campaignId }).from(orders).where(eq(orders.id, orderId)).limit(1);
   if (!o) return;
@@ -289,13 +593,51 @@ export async function changeOrderStatusAction(fd: FormData) {
 
 /* ----------------------- категории, баннеры, пользователи ----------------------- */
 
+/**
+ * П. 1: Быстрое создание категории или подкатегории прямо из карточки товара без дублей.
+ * Если категория с таким именем на данном уровне уже есть — возвращает её id.
+ */
+export async function quickCreateCategoryAction(nameRaw: string, parentIdRaw: number | null) {
+  const user = await requireStaff();
+  const name = nameRaw.trim();
+  if (name.length < 2) return { error: "Укажите название (минимум 2 символа)" };
+  const parentId = parentIdRaw && parentIdRaw > 0 ? parentIdRaw : null;
+
+  const all = await db.select().from(categories);
+  if (parentId) {
+    if (!all.some((c) => c.id === parentId)) return { error: "Родительская категория не найдена" };
+    if (pathTo(all, parentId).length >= MAX_CATEGORY_DEPTH) return { error: `Не больше ${MAX_CATEGORY_DEPTH} уровней вложенности` };
+  }
+
+  // Защита от дублей: ищем совпадение по имени (без учёта регистра) в рамках того же parentId
+  const normalized = name.toLowerCase();
+  const existing = all.find(
+    (c) => (c.parentId ?? null) === parentId && c.name.trim().toLowerCase() === normalized,
+  );
+  if (existing) {
+    return { category: existing, existed: true };
+  }
+
+  let slug = slugify(name) || "category";
+  const dup = all.some((c) => c.slug === slug);
+  if (dup) slug += `-${Math.floor(Math.random() * 900 + 100)}`;
+
+  const [created] = await db
+    .insert(categories)
+    .values({ name, slug, parentId, sortOrder: 0 })
+    .returning();
+
+  await audit(user.id, parentId ? "Создана подкатегория из товара" : "Создана категория из товара", "category", created.id, name);
+  revalidatePath("/", "layout");
+  return { category: created, existed: false };
+}
+
 export async function saveCategoryAction(_: ActionState, fd: FormData): Promise<ActionState> {
   const user = await requireAdmin();
   const id = Number(fd.get("id")) || 0;
   const name = str(fd, "name");
   if (name.length < 2) return { error: "Укажите название" };
 
-  // родительская категория: проверяем, что дерево не зациклится и не станет слишком глубоким
   const parentId = Number(fd.get("parentId")) || null;
   const all = await db.select().from(categories);
   if (parentId) {
@@ -307,12 +649,22 @@ export async function saveCategoryAction(_: ActionState, fd: FormData): Promise<
   const sortOrder = Number(fd.get("sortOrder")) || 0;
   const values = { name, description: str(fd, "description"), image: str(fd, "image"), sortOrder, parentId };
   let made = 0;
-  if (id) await db.update(categories).set(values).where(eq(categories.id, id));
-  else {
-    // быстрое добавление: несколько названий через запятую или с новой строки
-    const names = fd.get("multi") ? Array.from(new Set(name.split(/[\n,;]/).map((n) => n.trim()).filter((n) => n.length >= 2))) : [name];
+  if (id) {
+    const duplicate = all.find(
+      (c) => c.id !== id && (c.parentId ?? null) === parentId && c.name.trim().toLowerCase() === name.toLowerCase(),
+    );
+    if (duplicate) return { error: "Категория с таким названием уже существует на этом уровне" };
+    await db.update(categories).set(values).where(eq(categories.id, id));
+  } else {
+    const names = fd.get("multi")
+      ? Array.from(new Set(name.split(/[\n,;]/).map((n) => n.trim()).filter((n) => n.length >= 2)))
+      : [name];
     if (!names.length) return { error: "Укажите название" };
     for (const [i, n] of names.entries()) {
+      const exists = all.some(
+        (c) => (c.parentId ?? null) === parentId && c.name.trim().toLowerCase() === n.toLowerCase(),
+      );
+      if (exists) continue;
       let slug = slugify(n) || "category";
       const dup = await db.select().from(categories).where(eq(categories.slug, slug)).limit(1);
       if (dup.length) slug += `-${Math.floor(Math.random() * 900 + 100)}`;
@@ -322,7 +674,7 @@ export async function saveCategoryAction(_: ActionState, fd: FormData): Promise<
   }
   await audit(user.id, id ? "Изменена категория" : parentId ? "Создана подкатегория" : "Создана категория", "category", id || name, name);
   revalidatePath("/", "layout");
-  return { ok: id ? "Сохранено" : made > 1 ? `Создано: ${made}` : "Создано" };
+  return { ok: id ? "Сохранено" : made > 1 ? `Создано: ${made}` : made === 0 ? "Такая категория уже существует" : "Создано" };
 }
 
 export async function deleteCategoryAction(fd: FormData) {
@@ -330,7 +682,6 @@ export async function deleteCategoryAction(fd: FormData) {
   const id = Number(fd.get("id"));
   const [cat] = await db.select().from(categories).where(eq(categories.id, id)).limit(1);
   if (!cat) return;
-  // подкатегории и закупки не теряются: они переходят на уровень выше
   await db.update(categories).set({ parentId: cat.parentId }).where(eq(categories.parentId, id));
   await db.update(campaigns).set({ categoryId: cat.parentId }).where(eq(campaigns.categoryId, id));
   await db.delete(categories).where(eq(categories.id, id));
