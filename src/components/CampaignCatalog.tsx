@@ -15,6 +15,12 @@ export type CartEntry = {
   image: string | null;
 };
 
+const grid3Style = {
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fill, minmax(290px, 1fr))",
+  gap: "1.25rem",
+};
+
 function getConfigs(it: CampaignItem): VariantConfig[] {
   if (Array.isArray(it.variantConfigs) && it.variantConfigs.length) return it.variantConfigs;
   if (Array.isArray(it.variants) && it.variants.length) return it.variants.map((name) => ({ name, images: [] }));
@@ -154,7 +160,7 @@ export default function CampaignCatalog({
         <div key={g.section?.id ?? "none"} id={`sec-${g.section?.id ?? "none"}`} className="mt-6 scroll-mt-24">
           {groups.length > 1 && <h3 className="text-xl">{g.section?.name ?? "Другое"}</h3>}
 
-          <div className="grid-cards-3 mt-3">
+          <div className="mt-3" style={grid3Style}>
             {g.items.map((it) => {
               const saving = it.retailPrice && it.retailPrice > it.price ? it.retailPrice - it.price : null;
               const configs = getConfigs(it);
