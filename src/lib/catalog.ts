@@ -145,7 +145,6 @@ export async function syncCampaignPrice(campaignId: number) {
     .set({ unitPrice: r?.min ?? 0, updatedAt: new Date() })
     .where(eq(campaigns.id, campaignId));
 }
-
 export async function getOrderLines(orderIds: number[]): Promise> {
   const map = new Map<number, OrderItem[]>();
   if (!orderIds.length) return map;
