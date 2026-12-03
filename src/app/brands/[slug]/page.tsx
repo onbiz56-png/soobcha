@@ -81,7 +81,7 @@ export default async function BrandPage({
       <section className="mt-8">
         <h2 className="text-2xl">Закупки{selected ? ` · ${selected.name}` : ""}</h2>
         {views.length ? (
-          <div className="mt-4 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-4 flex flex-col gap-3">
             {views.map((v) => (
               <CampaignCard key={v.c.id} v={v} serverNow={now} isFav={favs.has(v.c.id)} loggedIn={!!user} />
             ))}
