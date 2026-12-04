@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { CampaignItem, CampaignSection, Category, Product, VariantConfig } from "@/db/schema";
 import { quickCreateCategoryAction, saveItemAction, saveProductAction } from "@/app/actions/admin";
 import { MAX_PRODUCT_IMAGES } from "@/lib/constants";
@@ -8,6 +8,98 @@ import ActionForm from "./ActionForm";
 import ImageField from "./ImageField";
 
 type ItemLike = Partial<CampaignItem & Product> & { id?: number };
+
+type ColorEntry = {
+  name: string;
+  colorHex: string;
+  images: string[];
+  price: number | null;
+};
+
+/** Разбор сохранённых variantConfigs обратно в список цветов и список размеров */
+function parseInitialColorsAndSizes(item?: ItemLike): {
+  colors: ColorEntry[];
+  sizes: string[];
+  colorLabel: string;
+  sizeLabel: string;
+} {
+  const rawLabel = item?.variantLabel ?? "Цвет";
+  const labelParts = rawLabel.split("/").map((s) => s.trim());
+  const hasTwoLabels = labelParts.length >= 2;
+  const colorLabel = labelParts[0] || "Цвет";
+  const sizeLabel = labelParts[1] || "Размер";
+
+  const rawConfigs: VariantConfig[] = item?.variantConfigs?.length
+    ? item.variantConfigs
+    : item?.variants?.length
+      ? item.variants.map((name) => ({ name, images: [] }))
+      : [];
+
+  if (!rawConfigs.length) {
+    return { colors: [], sizes: [], colorLabel, sizeLabel };
+  }
+
+  // Проверяем, есть ли в названиях разделитель " / " (формат "Цвет / Размер")
+  const hasSlash = rawConfigs.some((c) => c.name.includes(" / "));
+
+  if (hasSlash) {
+    const colorMap = new Map<string, ColorEntry>();
+    const sizeSet = new Set<string>();
+
+    for (const cfg of rawConfigs) {
+      const idx = cfg.name.indexOf(" / ");
+      if (idx > 0) {
+        const cName = cfg.name.slice(0, idx).trim();
+        const sName = cfg.name.slice(idx + 3).trim();
+        if (sName) sizeSet.add(sName);
+        if (cName && !colorMap.has(cName)) {
+          colorMap.set(cName, {
+            name: cName,
+            colorHex: cfg.colorHex || "#73765d",
+            images: Array.isArray(cfg.images) ? cfg.images : [],
+            price: cfg.price ?? null,
+          });
+        }
+      } else if (cfg.name.trim() && !colorMap.has(cfg.name.trim())) {
+        colorMap.set(cfg.name.trim(), {
+          name: cfg.name.trim(),
+          colorHex: cfg.colorHex || "#73765d",
+          images: Array.isArray(cfg.images) ? cfg.images : [],
+          price: cfg.price ?? null,
+        });
+      }
+    }
+
+    return {
+      colors: Array.from(colorMap.values()),
+      sizes: Array.from(sizeSet),
+      colorLabel,
+      sizeLabel,
+    };
+  }
+
+  // Если товар ранее был создан только с размерами
+  if (!hasTwoLabels && colorLabel.toLowerCase().includes("размер")) {
+    return {
+      colors: [],
+      sizes: rawConfigs.map((c) => c.name),
+      colorLabel: "Цвет",
+      sizeLabel: colorLabel,
+    };
+  }
+
+  return {
+    colors: rawConfigs.map((c) => ({
+      name: c.name,
+      colorHex: c.colorHex || "#73765d",
+      images: Array.isArray(c.images) ? c.images : [],
+      price: c.price ?? null,
+    })),
+    sizes: [],
+    colorLabel,
+    sizeLabel,
+  };
+}
 
 export default function ItemForm({
   campaignId,
@@ -27,8 +119,9 @@ export default function ItemForm({
   onDone?: () => void;
 }) {
   const k = item?.id ? `i${item.id}` : "new";
+  const initialParsed = useMemo(() => parseInitialColorsAndSizes(item), [item]);
 
-  // Категории и подкатегории с возможностью создать на лету
+  // Категории и подкатегории
   const [catList, setCatList] = useState<Category[]>(categories);
   const [categoryId, setCategoryId] = useState<string>(item?.categoryId ? String(item.categoryId) : "");
   const [subcategoryId, setSubcategoryId] = useState<string>(item?.subcategoryId ? String(item.subcategoryId) : "");
@@ -43,16 +136,57 @@ export default function ItemForm({
   // Фото товара (до 15 шт)
   const [urls, setUrls] = useState<string[]>(item?.images ?? []);
 
-  // Конфигурации цветов / вариантов с привязкой конкретных фото
-  const [configs, setConfigs] = useState<VariantConfig[]>(() => {
-    if (item?.variantConfigs?.length) return item.variantConfigs;
-    if (item?.variants?.length) return item.variants.map((name) => ({ name, images: [] }));
-    return [];
-  });
-  const [newVariantName, setNewVariantName] = useState("");
+  // Цвета и Размеры раздельно
+  const [colorLabel, setColorLabel] = useState(initialParsed.colorLabel);
+  const [sizeLabel, setSizeLabel] = useState(initialParsed.sizeLabel);
+  const [colors, setColors] = useState<ColorEntry[]>(initialParsed.colors);
+  const [sizes, setSizes] = useState<string[]>(initialParsed.sizes);
+
+  const [newColorName, setNewColorName] = useState("");
+  const [newSizeInput, setNewSizeInput] = useState("");
 
   const rootCats = catList.filter((c) => !c.parentId);
   const subCats = categoryId ? catList.filter((c) => c.parentId === Number(categoryId)) : [];
+
+  // Итоговый label и массив VariantConfig (декартово произведение Цвет × Размер)
+  const combinedVariantLabel = useMemo(() => {
+    if (colors.length > 0 && sizes.length > 0) return `${colorLabel || "Цвет"} / ${sizeLabel || "Размер"}`;
+    if (sizes.length > 0) return sizeLabel || "Размер";
+    return colorLabel || "Цвет";
+  }, [colors.length, sizes.length, colorLabel, sizeLabel]);
+
+  const combinedConfigs = useMemo<VariantConfig[]>(() => {
+    if (colors.length > 0 && sizes.length > 0) {
+      const out: VariantConfig[] = [];
+      for (const c of colors) {
+        for (const s of sizes) {
+          out.push({
+            name: `${c.name} / ${s}`,
+            colorHex: c.colorHex,
+            images: c.images,
+            price: c.price,
+          });
+        }
+      }
+      return out;
+    }
+    if (colors.length > 0) {
+      return colors.map((c) => ({
+        name: c.name,
+        colorHex: c.colorHex,
+        images: c.images,
+        price: c.price,
+      }));
+    }
+    if (sizes.length > 0) {
+      return sizes.map((s) => ({
+        name: s,
+        images: [],
+        price: null,
+      }));
+    }
+    return [];
+  }, [colors, sizes]);
 
   async function handleCreateCategory(isSub: boolean) {
     const raw = isSub ? newSubName : newCatName;
@@ -83,21 +217,21 @@ export default function ItemForm({
     }
   }
 
-  function addVariantConfig() {
-    const name = newVariantName.trim();
+  function addColor() {
+    const name = newColorName.trim().replace(/\s*\/\s*/g, "-");
     if (!name) return;
-    if (configs.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
-      setNewVariantName("");
+    if (colors.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+      setNewColorName("");
       return;
     }
-    setConfigs((prev) => [...prev, { name, colorHex: "#73765d", images: [], price: null }]);
-    setNewVariantName("");
+    setColors((prev) => [...prev, { name, colorHex: "#73765d", images: [], price: null }]);
+    setNewColorName("");
   }
 
-  function togglePhotoForVariant(vIdx: number, url: string) {
-    setConfigs((prev) =>
+  function togglePhotoForColor(cIdx: number, url: string) {
+    setColors((prev) =>
       prev.map((cfg, idx) => {
-        if (idx !== vIdx) return cfg;
+        if (idx !== cIdx) return cfg;
         const exists = cfg.images.includes(url);
         return {
           ...cfg,
@@ -107,12 +241,36 @@ export default function ItemForm({
     );
   }
 
-  function updateVariantField(vIdx: number, patch: Partial<VariantConfig>) {
-    setConfigs((prev) => prev.map((cfg, idx) => (idx === vIdx ? { ...cfg, ...patch } : cfg)));
+  function updateColorField(cIdx: number, patch: Partial<ColorEntry>) {
+    setColors((prev) => prev.map((cfg, idx) => (idx === cIdx ? { ...cfg, ...patch } : cfg)));
   }
 
-  function removeVariant(vIdx: number) {
-    setConfigs((prev) => prev.filter((_, idx) => idx !== vIdx));
+  function removeColor(cIdx: number) {
+    setColors((prev) => prev.filter((_, idx) => idx !== cIdx));
+  }
+
+  function addSizes() {
+    const parts = newSizeInput
+      .split(/[,;\n]/)
+      .map((s) => s.trim().replace(/\s*\/\s*/g, "-"))
+      .filter(Boolean);
+    if (!parts.length) return;
+    setSizes((prev) => {
+      const existingLower = new Set(prev.map((x) => x.toLowerCase()));
+      const next = [...prev];
+      for (const p of parts) {
+        if (!existingLower.has(p.toLowerCase())) {
+          existingLower.add(p.toLowerCase());
+          next.push(p);
+        }
+      }
+      return next;
+    });
+    setNewSizeInput("");
+  }
+
+  function removeSize(sIdx: number) {
+    setSizes((prev) => prev.filter((_, idx) => idx !== sIdx));
   }
 
   const action = standalone ? saveProductAction : saveItemAction;
@@ -125,14 +283,15 @@ export default function ItemForm({
     >
       {!standalone && campaignId && <input type="hidden" name="campaignId" value={campaignId} />}
       {item?.id && <input type="hidden" name="id" value={item.id} />}
-      <input type="hidden" name="variantConfigsJson" value={JSON.stringify(configs)} />
+      <input type="hidden" name="variantLabel" value={combinedVariantLabel} />
+      <input type="hidden" name="variantConfigsJson" value={JSON.stringify(combinedConfigs)} />
 
       <div>
         <label className="label" htmlFor={`${k}-title`}>Название товара</label>
         <input id={`${k}-title`} name="title" defaultValue={item?.title} required className="input" />
       </div>
 
-      {/* П. 1: Выбор категории и подкатегории с возможностью создать сразу без дублей */}
+      {/* Выбор категории и подкатегории с возможностью создать сразу */}
       <div className="grid gap-4 rounded-xl bg-beige/60 p-3 sm:grid-cols-2">
         <div>
           <div className="flex items-center justify-between">
@@ -237,52 +396,58 @@ export default function ItemForm({
         onChangeUrls={setUrls}
       />
 
-      {/* Цвета / конфигурации с привязкой конкретных фото */}
+      {/* БЛОК 1: Цвета с привязкой фото */}
       <div className="space-y-3 rounded-xl border border-line p-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h4 className="text-sm font-semibold">Цвета и конфигурации товара</h4>
-            <p className="text-xs text-muted">Добавьте цвета (или варианты) и отметьте, какие из загруженных фото относятся к каждому цвету.</p>
+            <h4 className="text-sm font-semibold">1. Цвета товара (необязательно)</h4>
+            <p className="text-xs text-muted">Добавьте цвета и отметьте, какие из загруженных фото относятся к каждому цвету.</p>
           </div>
-          <div className="w-44">
-            <label className="label !text-xs" htmlFor={`${k}-vlabel`}>Название параметра</label>
-            <input id={`${k}-vlabel`} name="variantLabel" defaultValue={item?.variantLabel ?? "Цвет"} className="input !min-h-9 text-sm" placeholder="Цвет, Размер" />
+          <div className="w-40">
+            <label className="label !text-xs" htmlFor={`${k}-clabel`}>Подпись параметра</label>
+            <input
+              id={`${k}-clabel`}
+              value={colorLabel}
+              onChange={(e) => setColorLabel(e.target.value)}
+              className="input !min-h-9 text-sm"
+              placeholder="Цвет"
+            />
           </div>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <input
-            value={newVariantName}
-            onChange={(e) => setNewVariantName(e.target.value)}
+            value={newColorName}
+            onChange={(e) => setNewColorName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                addVariantConfig();
+                addColor();
               }
             }}
             placeholder="Например: Бежевый, Чёрный, Синий..."
             className="input !min-h-10 min-w-0 flex-1"
           />
-          <button type="button" onClick={addVariantConfig} className="btn btn-outline btn-sm">
-            + Добавить цвет / вариант
+          <button type="button" onClick={addColor} className="btn btn-outline btn-sm">
+            + Добавить цвет
           </button>
         </div>
 
-        {configs.length > 0 && (
+        {colors.length > 0 && (
           <div className="space-y-3 pt-2">
-            {configs.map((cfg, idx) => (
-              <div key={cfg.name + idx} className="rounded-lg bg-beige/50 p-3 space-y-2">
+            {colors.map((cfg, idx) => (
+              <div key={cfg.name + idx} className="space-y-2 rounded-lg bg-beige/50 p-3">
                 <div className="flex flex-wrap items-center gap-3">
                   <input
                     type="color"
                     value={cfg.colorHex || "#73765d"}
-                    onChange={(e) => updateVariantField(idx, { colorHex: e.target.value })}
+                    onChange={(e) => updateColorField(idx, { colorHex: e.target.value })}
                     title="Цвет кружка для покупателя"
                     className="h-8 w-8 cursor-pointer rounded border border-line bg-white p-0.5"
                   />
                   <input
                     value={cfg.name}
-                    onChange={(e) => updateVariantField(idx, { name: e.target.value })}
+                    onChange={(e) => updateColorField(idx, { name: e.target.value.replace(/\s*\/\s*/g, "-") })}
                     className="input !min-h-9 !w-48 bg-white text-sm font-medium"
                   />
                   <div className="flex items-center gap-1.5">
@@ -291,19 +456,19 @@ export default function ItemForm({
                       type="number"
                       min={1}
                       value={cfg.price ?? ""}
-                      onChange={(e) => updateVariantField(idx, { price: e.target.value ? Number(e.target.value) : null })}
+                      onChange={(e) => updateColorField(idx, { price: e.target.value ? Number(e.target.value) : null })}
                       placeholder="Базовая"
                       className="input !min-h-9 !w-28 bg-white text-sm"
                     />
                   </div>
-                  <button type="button" onClick={() => removeVariant(idx)} className="ml-auto text-xs text-[#8a3a28] underline">
+                  <button type="button" onClick={() => removeColor(idx)} className="ml-auto text-xs text-[#8a3a28] underline">
                     Удалить
                   </button>
                 </div>
 
                 {urls.length > 0 ? (
                   <div>
-                    <p className="mb-1.5 text-xs text-muted">Нажмите на фото, чтобы привязать их к варианту «{cfg.name}»:</p>
+                    <p className="mb-1.5 text-xs text-muted">Нажмите на фото, чтобы привязать их к цвету «{cfg.name}»:</p>
                     <div className="flex flex-wrap gap-2">
                       {urls.map((u, pIdx) => {
                         const checked = cfg.images.includes(u);
@@ -311,7 +476,7 @@ export default function ItemForm({
                           <button
                             key={u + pIdx}
                             type="button"
-                            onClick={() => togglePhotoForVariant(idx, u)}
+                            onClick={() => togglePhotoForColor(idx, u)}
                             className={`relative h-14 w-14 overflow-hidden rounded-lg border-2 transition ${
                               checked ? "border-olive ring-2 ring-olive/30" : "border-transparent opacity-60 hover:opacity-100"
                             }`}
@@ -332,6 +497,67 @@ export default function ItemForm({
                   <p className="text-xs text-muted">Загрузите фотографии выше, чтобы привязать их к этому цвету.</p>
                 )}
               </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* БЛОК 2: Размеры (в той же карточке товара) */}
+      <div className="space-y-3 rounded-xl border border-line p-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h4 className="text-sm font-semibold">2. Размеры товара (необязательно)</h4>
+            <p className="text-xs text-muted">
+              Укажите размеры через запятую или по одному (например: S, M, L, XL или 42, 44, 46). Покупатель сможет выбрать цвет и размер в одной карточке.
+            </p>
+          </div>
+          <div className="w-40">
+            <label className="label !text-xs" htmlFor={`${k}-slabel`}>Подпись параметра</label>
+            <input
+              id={`${k}-slabel`}
+              value={sizeLabel}
+              onChange={(e) => setSizeLabel(e.target.value)}
+              className="input !min-h-9 text-sm"
+              placeholder="Размер"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <input
+            value={newSizeInput}
+            onChange={(e) => setNewSizeInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addSizes();
+              }
+            }}
+            placeholder="Например: S, M, L, XL или 140×200, 160×200..."
+            className="input !min-h-10 min-w-0 flex-1"
+          />
+          <button type="button" onClick={addSizes} className="btn btn-outline btn-sm">
+            + Добавить размер
+          </button>
+        </div>
+
+        {sizes.length > 0 && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {sizes.map((sz, idx) => (
+              <span
+                key={sz + idx}
+                className="inline-flex items-center gap-2 rounded-full border border-line bg-beige/60 px-3 py-1 text-sm font-medium"
+              >
+                <span>{sz}</span>
+                <button
+                  type="button"
+                  onClick={() => removeSize(idx)}
+                  aria-label={`Удалить размер ${sz}`}
+                  className="text-xs text-[#8a3a28] hover:underline"
+                >
+                  ✕
+                </button>
+              </span>
             ))}
           </div>
         )}
@@ -364,11 +590,3 @@ export default function ItemForm({
           Также сохранить этот товар в общий склад товаров (чтобы использовать в других закупках)
         </label>
       )}
-      {onDone && (
-        <div className="pt-2">
-          <button type="button" onClick={onDone} className="btn btn-outline btn-sm">Закрыть</button>
-        </div>
-      )}
-    </ActionForm>
-  );
-}
