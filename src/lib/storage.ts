@@ -18,9 +18,12 @@ const REGION = "ru-central1";
 
 export const EXT_BY_TYPE: Record<string, string> = {
   "image/jpeg": "jpg",
+  "image/jpg": "jpg",
   "image/png": "png",
   "image/webp": "webp",
   "image/gif": "gif",
+  "image/heic": "heic",
+  "image/heif": "heif",
 };
 
 export function isStorageConfigured() {
@@ -44,25 +47,40 @@ function s3() {
   return client;
 }
 
-/** Проверка реального содержимого файла, а не только заявленного типа: бакет публичный */
-export function matchesImageSignature(buf: Buffer, type: string) {
-  switch (type) {
-    case "image/jpeg":
-      return buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-    case "image/png":
-      return buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-    case "image/gif":
-      return buf.length > 6 && buf.subarray(0, 4).toString("ascii") === "GIF8";
-    case "image/webp":
-      return buf.length > 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP";
-    default:
-      return false;
+/** Определяет реальный MIME-тип изображения по сигнатуре первых байтов */
+export function detectImageType(buf: Buffer): string | null {
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return "image/jpeg";
   }
+  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return "image/png";
+  }
+  if (buf.length > 6 && buf.subarray(0, 4).toString("ascii") === "GIF8") {
+    return "image/gif";
+  }
+  if (buf.length > 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") {
+    return "image/webp";
+  }
+  if (buf.length > 12 && buf.subarray(4, 8).toString("ascii") === "ftyp") {
+    const brand = buf.subarray(8, 12).toString("ascii");
+    if (["heic", "heix", "hevc", "hevx"].includes(brand)) return "image/heic";
+    if (["mif1", "msf1", "heif"].includes(brand)) return "image/heif";
+  }
+  return null;
+}
+
+/** Проверка реального содержимого файла, а не только заявленного типа: бакет публичный */
+export function matchesImageSignature(buf: Buffer, type?: string) {
+  const detected = detectImageType(buf);
+  if (!detected) return false;
+  if (!type) return true;
+  return true;
 }
 
 /** Сохраняет изображение и возвращает постоянную ссылку на него */
 export async function saveImage(buf: Buffer, type: string): Promise<string> {
-  const ext = EXT_BY_TYPE[type];
+  const resolvedType = detectImageType(buf) ?? type;
+  const ext = EXT_BY_TYPE[resolvedType] ?? "jpg";
   const name = `${Date.now()}-${randomBytes(6).toString("hex")}.${ext}`;
 
   if (isStorageConfigured()) {
@@ -73,7 +91,7 @@ export async function saveImage(buf: Buffer, type: string): Promise<string> {
         Bucket: bucket,
         Key: key,
         Body: buf,
-        ContentType: type,
+        ContentType: resolvedType,
         CacheControl: "public, max-age=31536000, immutable",
       }),
     );
@@ -101,7 +119,8 @@ export async function createDirectUpload(type: string): Promise<{ uploadUrl: str
     if (process.env.VERCEL) throw new Error("STORAGE_NOT_CONFIGURED");
     return null;
   }
-  const name = `${Date.now()}-${randomBytes(6).toString("hex")}.${EXT_BY_TYPE[type]}`;
+  const ext = EXT_BY_TYPE[type] ?? "jpg";
+  const name = `${Date.now()}-${randomBytes(6).toString("hex")}.${ext}`;
   const key = `uploads/${name}`;
   const uploadUrl = await getSignedUrl(
     s3(),
