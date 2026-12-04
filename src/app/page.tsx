@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getUser } from "@/lib/auth";
 import { listPublicCampaigns } from "@/lib/campaigns";
+import { getCbrRatesWithMarkup } from "@/lib/cbr";
 import { getActiveBanners, getCategories, getFavIds } from "@/lib/queries";
 import CampaignCard from "@/components/CampaignCard";
 import HeroBanner from "@/components/HeroBanner";
@@ -23,20 +24,27 @@ const list1ColStyle = {
 export default async function HomePage() {
   const user = await getUser();
   const now = new Date().toISOString();
-  const [banners, cats, open, favs] = await Promise.all([
+  const [banners, cats, open, favs, rates] = await Promise.all([
     getActiveBanners(),
     getCategories(),
     listPublicCampaigns({ status: "open", sort: "new", limit: 6 }),
     getFavIds(user?.id),
+    getCbrRatesWithMarkup(),
   ]);
   const ending = [...(open.length ? await listPublicCampaigns({ status: "open", sort: "ending", limit: 3 }) : [])];
   const card = (v: (typeof open)[number]) => <CampaignCard key={v.c.id} v={v} serverNow={now} isFav={favs.has(v.c.id)} loggedIn={!!user} />;
 
   return (
     <>
+      <div className="container-x flex justify-end pt-2 pb-1">
+        <span className="text-[11px] text-muted">
+          Курс ЦБ +3%: 1 ¥ = {rates.cny.toFixed(2)} ₽ · 1 $ = {rates.usd.toFixed(2)} ₽
+        </span>
+      </div>
+
       {banners[0] && <HeroBanner banner={banners[0]} />}
 
-      <section className="container-x mt-14">
+      <section className="container-x mt-12">
         <div className="mb-6 flex items-end justify-between">
           <h2 className="text-3xl">Сейчас собираем</h2>
           <Link href="/catalog?status=open" className="text-sm font-semibold text-olive hover:underline">Все закупки →</Link>
