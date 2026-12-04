@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { CampaignItem, CampaignSection, Category, Product, VariantConfig } from "@/db/schema";
 import { quickCreateCategoryAction, saveItemAction, saveProductAction } from "@/app/actions/admin";
 import { MAX_PRODUCT_IMAGES } from "@/lib/constants";
+import { formatMoney } from "@/lib/format";
 import ActionForm from "./ActionForm";
 import ImageField from "./ImageField";
 
@@ -16,7 +17,6 @@ type ColorEntry = {
   price: number | null;
 };
 
-/** Разбор сохранённых variantConfigs обратно в список цветов и список размеров */
 function parseInitialColorsAndSizes(item?: ItemLike): {
   colors: ColorEntry[];
   sizes: string[];
@@ -39,7 +39,6 @@ function parseInitialColorsAndSizes(item?: ItemLike): {
     return { colors: [], sizes: [], colorLabel, sizeLabel };
   }
 
-  // Проверяем, есть ли в названиях разделитель " / " (формат "Цвет / Размер")
   const hasSlash = rawConfigs.some((c) => c.name.includes(" / "));
 
   if (hasSlash) {
@@ -78,7 +77,6 @@ function parseInitialColorsAndSizes(item?: ItemLike): {
     };
   }
 
-  // Если товар ранее был создан только с размерами
   if (!hasTwoLabels && colorLabel.toLowerCase().includes("размер")) {
     return {
       colors: [],
@@ -108,6 +106,8 @@ export default function ItemForm({
   categories = [],
   nextSort = 0,
   standalone = false,
+  defaultCnyRate = 13,
+  defaultUsdRate = 92,
   onDone,
 }: {
   campaignId?: number;
@@ -116,6 +116,8 @@ export default function ItemForm({
   categories?: Category[];
   nextSort?: number;
   standalone?: boolean;
+  defaultCnyRate?: number;
+  defaultUsdRate?: number;
   onDone?: () => void;
 }) {
   const k = item?.id ? `i${item.id}` : "new";
@@ -145,10 +147,57 @@ export default function ItemForm({
   const [newColorName, setNewColorName] = useState("");
   const [newSizeInput, setNewSizeInput] = useState("");
 
+  // Калькулятор себестоимости, веса и итоговой цены
+  const [weightKg, setWeightKg] = useState<string>("");
+  const [priceCny, setPriceCny] = useState<string>("");
+  const [cnyRate, setCnyRate] = useState<number>(defaultCnyRate);
+  const [usdRate, setUsdRate] = useState<number>(defaultUsdRate);
+  const [deliveryUsdPerKg, setDeliveryUsdPerKg] = useState<number>(3.5);
+  const [acquiringPct, setAcquiringPct] = useState<number>(0.7);
+  const [taxPct, setTaxPct] = useState<number>(6);
+  const [profitPct, setProfitPct] = useState<number>(20);
+  const [supplierCardPct, setSupplierCardPct] = useState<number>(0);
+  const [referralPct, setReferralPct] = useState<number>(1);
+  const [calcOpen, setCalcOpen] = useState<boolean>(!item?.id);
+
+  const [finalPriceRub, setFinalPriceRub] = useState<string>(item?.price ? String(item.price) : "");
+
+  // Автоматический расчёт по формуле пользователя
+  const calc = useMemo(() => {
+    const w = parseFloat(weightKg.replace(",", ".")) || 0;
+    const cny = parseFloat(priceCny.replace(",", ".")) || 0;
+    if (cny <= 0) return null;
+
+    const goodsRub = cny * cnyRate * (1 + supplierCardPct / 100);
+    const deliveryRub = w * deliveryUsdPerKg * usdRate;
+    const costRub = goodsRub + deliveryRub;
+
+    const denom = 1 - (acquiringPct + taxPct + profitPct) / 100;
+    if (denom <= 0.05) return null;
+
+    const sellingPrice = Math.ceil(costRub / denom);
+    const grossProfit = sellingPrice * (profitPct / 100);
+    const referralCost = grossProfit * (referralPct / 100);
+    const realProfit = Math.round(grossProfit - referralCost);
+
+    return {
+      costRub: Math.round(costRub),
+      deliveryRub: Math.round(deliveryRub),
+      sellingPrice,
+      realProfit,
+    };
+  }, [weightKg, priceCny, cnyRate, usdRate, deliveryUsdPerKg, acquiringPct, taxPct, profitPct, supplierCardPct, referralPct]);
+
+  // Автоподстановка рассчитанной цены в поле «Цена закупки, ₽» при вводе цены в юанях или веса
+  useEffect(() => {
+    if (calc && calc.sellingPrice > 0) {
+      setFinalPriceRub(String(calc.sellingPrice));
+    }
+  }, [calc]);
+
   const rootCats = catList.filter((c) => !c.parentId);
   const subCats = categoryId ? catList.filter((c) => c.parentId === Number(categoryId)) : [];
 
-  // Итоговый label и массив VariantConfig (декартово произведение Цвет × Размер)
   const combinedVariantLabel = useMemo(() => {
     if (colors.length > 0 && sizes.length > 0) return `${colorLabel || "Цвет"} / ${sizeLabel || "Размер"}`;
     if (sizes.length > 0) return sizeLabel || "Размер";
@@ -291,7 +340,7 @@ export default function ItemForm({
         <input id={`${k}-title`} name="title" defaultValue={item?.title} required className="input" />
       </div>
 
-      {/* Выбор категории и подкатегории с возможностью создать сразу */}
+      {/* Выбор категории и подкатегории */}
       <div className="grid gap-4 rounded-xl bg-beige/60 p-3 sm:grid-cols-2">
         <div>
           <div className="flex items-center justify-between">
@@ -502,13 +551,13 @@ export default function ItemForm({
         )}
       </div>
 
-      {/* БЛОК 2: Размеры (в той же карточке товара) */}
+      {/* БЛОК 2: Размеры */}
       <div className="space-y-3 rounded-xl border border-line p-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h4 className="text-sm font-semibold">2. Размеры товара (необязательно)</h4>
             <p className="text-xs text-muted">
-              Укажите размеры через запятую или по одному (например: S, M, L, XL или 42, 44, 46). Покупатель сможет выбрать цвет и размер в одной карточке.
+              Укажите размеры через запятую или по одному (например: S, M, L, XL или 42, 44, 46).
             </p>
           </div>
           <div className="w-40">
@@ -563,13 +612,178 @@ export default function ItemForm({
         )}
       </div>
 
+      {/* ВЕС ТОВАРА (отдельной строкой, всегда запрашивается) */}
+      <div>
+        <label className="label" htmlFor={`${k}-weight`}>Вес товара, кг (обязательно для расчёта доставки $3.5/кг)</label>
+        <input
+          id={`${k}-weight`}
+          name="weightKg"
+          type="number"
+          step="0.01"
+          min="0"
+          value={weightKg}
+          onChange={(e) => setWeightKg(e.target.value)}
+          required={!item?.id}
+          placeholder="Например: 0.45"
+          className="input"
+        />
+      </div>
+
+      {/* КАЛЬКУЛЯТОР ИТОГОВОЙ ЦЕНЫ ИЗ ЮАНЕЙ + ДОСТАВКА + НАЛОГИ + ПРИБЫЛЬ */}
+      <div className="rounded-xl border border-olive/40 bg-beige/40 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-sm font-semibold">Авторасчёт цены из юаней (¥) и доставки ($3.5/кг)</h4>
+            <p className="text-xs text-muted">
+              Курсы ЦБ +3%: 1 ¥ = {cnyRate} ₽ · 1 $ = {usdRate} ₽
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCalcOpen((v) => !v)}
+            className="text-xs font-medium text-olive underline"
+          >
+            {calcOpen ? "Скрыть параметры расчёта ▲" : "Настроить коэффициенты ▼"}
+          </button>
+        </div>
+
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="label !text-xs" htmlFor={`${k}-cny`}>Цена у поставщика, ¥ (юани)</label>
+            <input
+              id={`${k}-cny`}
+              type="number"
+              step="0.01"
+              min="0"
+              value={priceCny}
+              onChange={(e) => setPriceCny(e.target.value)}
+              placeholder="Например: 45"
+              className="input !min-h-9 bg-white text-sm"
+            />
+          </div>
+          <div>
+            <label className="label !text-xs" htmlFor={`${k}-profit`}>Желаемая прибыль, %</label>
+            <input
+              id={`${k}-profit`}
+              type="number"
+              step="0.5"
+              min="0"
+              max="80"
+              value={profitPct}
+              onChange={(e) => setProfitPct(Number(e.target.value) || 0)}
+              className="input !min-h-9 bg-white text-sm"
+            />
+          </div>
+        </div>
+
+        {calcOpen && (
+          <div className="mt-3 grid gap-2.5 border-t border-line pt-3 sm:grid-cols-3">
+            <div>
+              <label className="label !text-[11px]">Курс юаня (1 ¥ = ? ₽)</label>
+              <input
+                type="number"
+                step="0.01"
+                value={cnyRate}
+                onChange={(e) => setCnyRate(Number(e.target.value) || 0)}
+                className="input !min-h-8 bg-white text-xs"
+              />
+            </div>
+            <div>
+              <label className="label !text-[11px]">Курс доллара (1 $ = ? ₽)</label>
+              <input
+                type="number"
+                step="0.01"
+                value={usdRate}
+                onChange={(e) => setUsdRate(Number(e.target.value) || 0)}
+                className="input !min-h-8 bg-white text-xs"
+              />
+            </div>
+            <div>
+              <label className="label !text-[11px]">Доставка за 1 кг, $</label>
+              <input
+                type="number"
+                step="0.1"
+                value={deliveryUsdPerKg}
+                onChange={(e) => setDeliveryUsdPerKg(Number(e.target.value) || 0)}
+                className="input !min-h-8 bg-white text-xs"
+              />
+            </div>
+            <div>
+              <label className="label !text-[11px]">Эквайринг СБП, %</label>
+              <input
+                type="number"
+                step="0.1"
+                value={acquiringPct}
+                onChange={(e) => setAcquiringPct(Number(e.target.value) || 0)}
+                className="input !min-h-8 bg-white text-xs"
+              />
+            </div>
+            <div>
+              <label className="label !text-[11px]">Налог УСН, %</label>
+              <input
+                type="number"
+                step="0.5"
+                value={taxPct}
+                onChange={(e) => setTaxPct(Number(e.target.value) || 0)}
+                className="input !min-h-8 bg-white text-xs"
+              />
+            </div>
+            <div>
+              <label className="label !text-[11px]">Комиссия картой / Реф., %</label>
+              <div className="flex gap-1.5">
+                <input
+                  type="number"
+                  step="0.1"
+                  value={supplierCardPct}
+                  onChange={(e) => setSupplierCardPct(Number(e.target.value) || 0)}
+                  title="Комиссия за оплату поставщику (%)"
+                  className="input !min-h-8 bg-white text-xs"
+                />
+                <input
+                  type="number"
+                  step="0.1"
+                  value={referralPct}
+                  onChange={(e) => setReferralPct(Number(e.target.value) || 0)}
+                  title="Реферальные выплаты (% от прибыли)"
+                  className="input !min-h-8 bg-white text-xs"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {calc && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-2.5 text-xs">
+            <span>
+              Себестоимость: <strong>{formatMoney(calc.costRub)}</strong>{" "}
+              <span className="text-muted">(доставка {formatMoney(calc.deliveryRub)})</span>
+            </span>
+            <span>
+              Итоговая цена: <strong className="text-sm text-ink">{formatMoney(calc.sellingPrice)}</strong>
+            </span>
+            <span className="text-olive">
+              Реальная прибыль (после реф. {referralPct}%): <strong>{formatMoney(calc.realProfit)}</strong>
+            </span>
+          </div>
+        )}
+      </div>
+
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <label className="label" htmlFor={`${k}-price`}>Цена закупки, ₽</label>
-          <input id={`${k}-price`} name="price" type="number" min={1} defaultValue={item?.price} required className="input" />
+          <label className="label" htmlFor={`${k}-price`}>Итоговая цена для покупателя, ₽</label>
+          <input
+            id={`${k}-price`}
+            name="price"
+            type="number"
+            min={1}
+            value={finalPriceRub}
+            onChange={(e) => setFinalPriceRub(e.target.value)}
+            required
+            className="input"
+          />
         </div>
         <div>
-          <label className="label" htmlFor={`${k}-retail`}>Розничная цена, ₽</label>
+          <label className="label" htmlFor={`${k}-retail`}>Розничная цена (для показа выгоды), ₽</label>
           <input id={`${k}-retail`} name="retailPrice" type="number" min={0} defaultValue={item?.retailPrice ?? ""} className="input" />
         </div>
         {!standalone && (
