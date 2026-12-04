@@ -6,6 +6,7 @@ import { requireStaff } from "@/lib/auth";
 import { withViews } from "@/lib/campaigns";
 import { formatDate, priceFrom } from "@/lib/format";
 import CampaignStatusSelect from "@/components/CampaignStatusSelect";
+import DeleteCampaignButton from "@/components/DeleteCampaignButton";
 
 export const dynamic = "force-dynamic";
 
@@ -64,9 +65,12 @@ export default async function AdminCampaigns({ searchParams }: { searchParams: P
                 </td>
                 <td className="whitespace-nowrap">{formatDate(v.c.endsAt, true)}</td>
                 <td>
-                  <Link href={`/admin/campaigns/${v.c.id}`} className="btn btn-outline btn-sm">
-                    Открыть
-                  </Link>
+                  <div className="flex items-center justify-end gap-2">
+                    <Link href={`/admin/campaigns/${v.c.id}`} className="btn btn-outline btn-sm">
+                      Открыть
+                    </Link>
+                    <DeleteCampaignButton campaignId={v.c.id} title={v.displayTitle} redirectTo="" compact />
+                  </div>
                 </td>
               </tr>
             ))}
