@@ -1,6 +1,6 @@
 import "server-only";
 import { randomInt } from "node:crypto";
-import { and, asc, desc, eq, ilike, inArray, isNull, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { campaignItems, campaigns, categories, orderItems, orders, type Campaign, type Order } from "@/db/schema";
 import {
@@ -141,12 +141,10 @@ export async function listPublicCampaigns(f: CatalogFilters = {}): Promise<Campa
 
   conds.push(sql`${campaigns.archivedAt} is null`);
 
-  // Брендовые закупки отображаются ТОЛЬКО в разделе брендов (когда передан brandId)
+  // Если передан конкретный brandId (на странице бренда), фильтруем по нему;
+  // в общем списке показываем все открытые закупки (включая брендовые).
   if (f.brandId) {
     conds.push(eq(campaigns.brandId, f.brandId));
-  } else {
-    conds.push(isNull(campaigns.brandId));
-    conds.push(sql`trim(coalesce(${campaigns.brand}, '')) = ''`);
   }
 
   if (f.category) {
