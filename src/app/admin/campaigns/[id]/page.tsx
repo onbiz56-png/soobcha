@@ -18,6 +18,7 @@ import { CAMPAIGN_STATUSES, type CampaignStatus } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
 import { getCategories } from "@/lib/queries";
 import CampaignForm from "@/components/CampaignForm";
+import DeleteCampaignButton from "@/components/DeleteCampaignButton";
 import ItemsAdmin from "@/components/ItemsAdmin";
 import OrderAdminTable from "@/components/OrderAdminTable";
 import ProgressBar from "@/components/ProgressBar";
@@ -142,6 +143,7 @@ export default async function AdminCampaignPage({
             {c.archivedAt && <input type="hidden" name="restore" value="1" />}
             <button className="btn btn-outline">{c.archivedAt ? "Вернуть из архива" : "В архив"}</button>
           </form>
+          <DeleteCampaignButton campaignId={c.id} title={v.displayTitle} redirectTo="/admin/campaigns" />
         </div>
       </section>
 
