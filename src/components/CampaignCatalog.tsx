@@ -255,6 +255,8 @@ export default function CampaignCatalog({
           <div className="mt-3" style={grid3Style}>
             {g.items.map((it) => {
               const saving = it.retailPrice && it.retailPrice > it.price ? it.retailPrice - it.price : null;
+              const savingPercent =
+                saving && it.retailPrice ? Math.round((saving / it.retailPrice) * 100) : null;
               const opts = parseProductOptions(it);
               const imgs = Array.isArray(it.images) ? it.images : [];
               const inCartCount = cart.filter((c) => c.itemId === it.id).reduce((s, c) => s + c.qty, 0);
@@ -263,8 +265,18 @@ export default function CampaignCatalog({
                 <article
                   key={it.id}
                   onClick={() => openProduct(it, 0, 0)}
-                  className="card group flex min-w-0 cursor-pointer flex-col overflow-hidden transition hover:border-olive"
+                  className="card group relative flex min-w-0 cursor-pointer flex-col overflow-hidden transition hover:border-olive"
                 >
+                  {/* Маленький красный значок выгоды от розничной цены в правом верхнем углу */}
+                  {saving && (
+                    <span
+                      title={`Выгода от розницы: ${formatMoney(saving)}${savingPercent ? ` (−${savingPercent}%)` : ""}`}
+                      className="absolute right-1.5 top-1.5 z-10 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold leading-tight text-white shadow-xs"
+                    >
+                      −{formatMoney(saving)}
+                    </span>
+                  )}
+
                   <div className="relative aspect-square overflow-hidden bg-beige sm:aspect-[4/3]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -332,7 +344,6 @@ export default function CampaignCatalog({
                       {it.retailPrice && it.retailPrice > it.price && (
                         <span className="text-[11px] text-muted line-through sm:text-sm">{formatMoney(it.retailPrice)}</span>
                       )}
-                      {saving && <span className="badge hidden sm:inline-flex">−{formatMoney(saving)}</span>}
                     </div>
 
                     <div className="mt-auto pt-2.5 sm:pt-4">
@@ -456,7 +467,12 @@ export default function CampaignCatalog({
                 <div className="mt-3 flex flex-wrap items-baseline gap-2">
                   <span className="text-2xl font-semibold">{formatMoney(modalPrice)}</span>
                   {activeItem.retailPrice && activeItem.retailPrice > modalPrice && (
-                    <span className="text-sm text-muted line-through">{formatMoney(activeItem.retailPrice)}</span>
+                    <>
+                      <span className="text-sm text-muted line-through">{formatMoney(activeItem.retailPrice)}</span>
+                      <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white">
+                        Выгода {formatMoney(activeItem.retailPrice - modalPrice)}
+                      </span>
+                    </>
                   )}
                 </div>
 
