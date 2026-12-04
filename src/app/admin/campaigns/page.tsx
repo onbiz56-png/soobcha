@@ -50,7 +50,12 @@ export default async function AdminCampaigns({ searchParams }: { searchParams: P
             {views.map((v) => (
               <tr key={v.c.id}>
                 <td className="font-medium">
-                  {v.displayTitle}
+                  <Link
+                    href={`/admin/campaigns/${v.c.id}`}
+                    className="text-ink underline-offset-4 transition hover:text-olive hover:underline"
+                  >
+                    {v.displayTitle}
+                  </Link>
                   {v.c.brandId && <span className="badge ml-2 text-[10px]">Бренд</span>}
                 </td>
                 <td>
@@ -66,9 +71,6 @@ export default async function AdminCampaigns({ searchParams }: { searchParams: P
                 <td className="whitespace-nowrap">{formatDate(v.c.endsAt, true)}</td>
                 <td>
                   <div className="flex items-center justify-end gap-2">
-                    <Link href={`/admin/campaigns/${v.c.id}`} className="btn btn-outline btn-sm">
-                      Открыть
-                    </Link>
                     <DeleteCampaignButton campaignId={v.c.id} title={v.displayTitle} redirectTo="" compact />
                   </div>
                 </td>
