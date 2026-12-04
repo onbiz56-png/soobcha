@@ -32,10 +32,22 @@ export default function ItemsAdmin({
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [selectedProdIds, setSelectedProdIds] = useState<number[]>([]);
   const [librarySearch, setLibrarySearch] = useState("");
+  const [libraryError, setLibraryError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const nextSort = items.reduce((m, i) => Math.max(m, i.sortOrder), 0) + 10;
   const nextSectionSort = sections.reduce((m, s) => Math.max(m, s.sortOrder), 0) + 10;
+
+  // Множество ID товаров со склада и названий, которые УЖЕ добавлены в эту закупку
+  const addedProductIds = new Set(
+    items.map((i) => i.productId).filter((id): id is number => id != null),
+  );
+  const addedTitles = new Set(items.map((i) => i.title.trim().toLowerCase()));
+
+  const isAlreadyAdded = (p: Product) =>
+    addedProductIds.has(p.id) || addedTitles.has(p.title.trim().toLowerCase());
+
+  const availableCount = libraryProducts.filter((p) => !isAlreadyAdded(p)).length;
 
   function handleDrop(targetId: number) {
     if (dragId == null || dragId === targetId) return;
@@ -54,14 +66,27 @@ export default function ItemsAdmin({
     });
   }
 
-  function toggleProdSelect(id: number) {
-    setSelectedProdIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  function toggleProdSelect(p: Product) {
+    if (isAlreadyAdded(p)) return;
+    setLibraryError(null);
+    setSelectedProdIds((prev) => (prev.includes(p.id) ? prev.filter((x) => x !== p.id) : [...prev, p.id]));
   }
 
   function handleAddFromLibrary() {
-    if (!selectedProdIds.length) return;
+    const validIds = selectedProdIds.filter((id) => {
+      const prod = libraryProducts.find((p) => p.id === id);
+      return prod && !isAlreadyAdded(prod);
+    });
+    if (!validIds.length) {
+      setLibraryError("Все выбранные товары уже добавлены в эту закупку");
+      return;
+    }
     startTransition(async () => {
-      await addProductsToCampaignAction(campaignId, selectedProdIds);
+      const res = await addProductsToCampaignAction(campaignId, validIds);
+      if (res && "error" in res && res.error) {
+        setLibraryError(res.error);
+        return;
+      }
       setSelectedProdIds([]);
       setLibraryOpen(false);
       window.location.reload();
@@ -82,7 +107,7 @@ export default function ItemsAdmin({
         <div className="flex flex-wrap gap-2">
           {libraryProducts.length > 0 && (
             <button type="button" onClick={() => setLibraryOpen((v) => !v)} className="btn btn-primary btn-sm">
-              {libraryOpen ? "Закрыть склад" : `+ Выбрать со склада (${libraryProducts.length})`}
+              {libraryOpen ? "Закрыть склад" : `+ Выбрать со склада (доступно ${availableCount} из ${libraryProducts.length})`}
             </button>
           )}
         </div>
@@ -99,28 +124,38 @@ export default function ItemsAdmin({
               className="input !min-h-9 !w-64 text-sm"
             />
           </div>
+          {libraryError && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{libraryError}</p>}
           <div className="grid max-h-96 gap-3 overflow-y-auto sm:grid-cols-3">
             {filteredLibrary.map((p) => {
-              const checked = selectedProdIds.includes(p.id);
+              const alreadyAdded = isAlreadyAdded(p);
+              const checked = !alreadyAdded && selectedProdIds.includes(p.id);
               const prodImgs = Array.isArray(p.images) ? p.images : [];
               return (
                 <label
                   key={p.id}
-                  className={`flex cursor-pointer items-center gap-3 rounded-xl border p-2.5 transition ${
-                    checked ? "border-olive bg-beige/70" : "border-line bg-white hover:border-olive/50"
+                  className={`flex items-center gap-3 rounded-xl border p-2.5 transition ${
+                    alreadyAdded
+                      ? "cursor-not-allowed border-line bg-stone-100 opacity-60"
+                      : checked
+                        ? "cursor-pointer border-olive bg-beige/70"
+                        : "cursor-pointer border-line bg-white hover:border-olive/50"
                   }`}
                 >
                   <input
                     type="checkbox"
                     checked={checked}
-                    onChange={() => toggleProdSelect(p.id)}
+                    disabled={alreadyAdded}
+                    onChange={() => toggleProdSelect(p)}
                     className="h-4 w-4 accent-[#73765d]"
                   />
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   {prodImgs[0] && <img src={prodImgs[0]} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover" />}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">{p.title}</p>
-                    <p className="text-xs text-muted">{formatMoney(p.price)}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs text-muted">{formatMoney(p.price)}</p>
+                      {alreadyAdded && <span className="badge text-[10px]">Уже в закупке</span>}
+                    </div>
                   </div>
                 </label>
               );
