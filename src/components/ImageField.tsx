@@ -21,7 +21,7 @@ async function render(bmp: ImageBitmap, maxSide: number, quality: number): Promi
 }
 
 async function normalizeAndShrink(file: File): Promise<File> {
-  const needsConvert = !ALLOWED_TYPES.has(file.type);
+  const needsConvert = !file.type || !ALLOWED_TYPES.has(file.type);
   if (!needsConvert && (file.type === "image/gif" || file.size < 1_000_000)) return file;
   try {
     const bmp = await createImageBitmap(file);
@@ -41,32 +41,47 @@ async function normalizeAndShrink(file: File): Promise<File> {
 
 async function uploadOne(file: File): Promise<string> {
   const f = await normalizeAndShrink(file);
-  const signRes = await fetch("/api/upload/sign", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ type: f.type, size: f.size }),
-  });
-  const sign = await signRes.json().catch(() => ({ error: "Ошибка загрузки" }));
-  if (!signRes.ok) throw new Error(sign.error ?? "Ошибка загрузки");
-
+  const contentType = f.type || "image/jpeg";
   let directFail = "";
-  if (sign.mode === "direct") {
-    try {
-      const put = await fetch(sign.uploadUrl, { method: "PUT", headers: { "content-type": f.type }, body: f });
-      if (put.ok) return sign.url as string;
-      directFail = `облако ответило ${put.status}`;
-    } catch {
-      directFail = "браузер не смог связаться с облаком";
+
+  // 1. Пробуем прямую загрузку через подписанный URL (если доступна)
+  try {
+    const signRes = await fetch("/api/upload/sign", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: contentType, size: f.size }),
+    });
+    if (signRes.ok) {
+      const sign = await signRes.json().catch(() => null);
+      if (sign?.mode === "direct" && sign.uploadUrl && sign.url) {
+        try {
+          const put = await fetch(sign.uploadUrl, {
+            method: "PUT",
+            headers: { "content-type": contentType },
+            body: f,
+          });
+          if (put.ok) return sign.url as string;
+          directFail = `облако ответило ${put.status}`;
+        } catch {
+          directFail = "браузер не смог связаться с облаком";
+        }
+      }
     }
+  } catch {
+    // Игнорируем сбой sign и переходим к загрузке через сервер /api/upload
   }
+
+  // 2. Загрузка через серверный маршрут /api/upload
   if (f.size > MAX_SERVER) {
-    throw new Error(`Не удалось загрузить в облако напрямую: ${directFail || "ошибка"}. Выберите файл до 4 МБ.`);
+    throw new Error(`Файл больше 4 МБ (${directFail || "выберите файл меньшего размера"}).`);
   }
   const fd = new FormData();
   fd.append("file", f);
   const res = await fetch("/api/upload", { method: "POST", body: fd });
-  const j = await res.json().catch(() => ({ error: res.status === 413 ? "Файл слишком большой" : `Ошибка загрузки (код ${res.status})` }));
-  if (!res.ok) throw new Error(`${j.error ?? "Ошибка загрузки"}`);
+  const j = await res.json().catch(() => ({
+    error: res.status === 413 ? "Файл слишком большой" : `Ошибка загрузки (код ${res.status})`,
+  }));
+  if (!res.ok) throw new Error(j.error ?? "Ошибка загрузки");
   return j.url as string;
 }
 
