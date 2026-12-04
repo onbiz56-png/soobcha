@@ -5,14 +5,6 @@ import path from "node:path";
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
-/**
- * Хранилище загруженных изображений.
- * Основное — Яндекс Object Storage (S3-совместимый API). Задаётся переменными:
- *   YC_S3_ACCESS_KEY_ID, YC_S3_SECRET_ACCESS_KEY, YC_S3_BUCKET
- *   YC_S3_PUBLIC_URL — необязательно: свой домен/CDN вместо https://storage.yandexcloud.net/<бакет>
- * Если переменные не заданы, при локальной разработке файлы пишутся в папку uploads/.
- * На Vercel (там нет постоянного диска) без настроенного хранилища загрузка отключена.
- */
 const ENDPOINT = "https://storage.yandexcloud.net";
 const REGION = "ru-central1";
 
@@ -24,6 +16,8 @@ export const EXT_BY_TYPE: Record<string, string> = {
   "image/gif": "gif",
   "image/heic": "heic",
   "image/heif": "heif",
+  "image/avif": "avif",
+  "image/bmp": "bmp",
 };
 
 export function isStorageConfigured() {
@@ -36,7 +30,6 @@ function s3() {
     region: REGION,
     endpoint: ENDPOINT,
     forcePathStyle: true,
-    // новые версии SDK добавляют контрольные суммы, которых Яндекс может не принимать
     requestChecksumCalculation: "WHEN_REQUIRED",
     responseChecksumValidation: "WHEN_REQUIRED",
     credentials: {
@@ -61,15 +54,18 @@ export function detectImageType(buf: Buffer): string | null {
   if (buf.length > 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") {
     return "image/webp";
   }
+  if (buf.length > 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
+    return "image/bmp";
+  }
   if (buf.length > 12 && buf.subarray(4, 8).toString("ascii") === "ftyp") {
     const brand = buf.subarray(8, 12).toString("ascii");
     if (["heic", "heix", "hevc", "hevx"].includes(brand)) return "image/heic";
     if (["mif1", "msf1", "heif"].includes(brand)) return "image/heif";
+    if (["avif", "avis"].includes(brand)) return "image/avif";
   }
   return null;
 }
 
-/** Проверка реального содержимого файла, а не только заявленного типа: бакет публичный */
 export function matchesImageSignature(buf: Buffer, type?: string) {
   const detected = detectImageType(buf);
   if (!detected) return false;
@@ -106,25 +102,22 @@ export async function saveImage(buf: Buffer, type: string): Promise<string> {
 }
 
 function publicUrl(key: string) {
-  const base = (process.env.YC_S3_PUBLIC_URL ?? `${ENDPOINT}/${process.env.YC_S3_BUCKET}`).replace(/\/+$/, "");
+  const base = (process.env.YC_S3_PUBLIC_URL ?? `${ENDPOINT}/${process.env.YC_S3_BUCKET}`).replace(/\/+\$/, "");
   return `${base}/${key}`;
 }
 
-/**
- * Временная ссылка (5 минут), по которой браузер сам кладёт файл в бакет, минуя сервер.
- * Возвращает null, если облако не настроено (локальная разработка).
- */
 export async function createDirectUpload(type: string): Promise<{ uploadUrl: string; url: string } | null> {
   if (!isStorageConfigured()) {
     if (process.env.VERCEL) throw new Error("STORAGE_NOT_CONFIGURED");
     return null;
   }
-  const ext = EXT_BY_TYPE[type] ?? "jpg";
+  const safeType = type && EXT_BY_TYPE[type] ? type : "image/jpeg";
+  const ext = EXT_BY_TYPE[safeType] ?? "jpg";
   const name = `${Date.now()}-${randomBytes(6).toString("hex")}.${ext}`;
   const key = `uploads/${name}`;
   const uploadUrl = await getSignedUrl(
     s3(),
-    new PutObjectCommand({ Bucket: process.env.YC_S3_BUCKET!, Key: key, ContentType: type }),
+    new PutObjectCommand({ Bucket: process.env.YC_S3_BUCKET!, Key: key, ContentType: safeType }),
     { expiresIn: 300 },
   );
   return { uploadUrl, url: publicUrl(key) };
@@ -138,7 +131,6 @@ const HINTS: Record<string, string> = {
   CredentialsProviderError: "Ключи не заданы.",
 };
 
-/** Самопроверка хранилища: пробная запись файла в бакет и проверка публичного чтения */
 export async function diagnoseStorage() {
   const out: Record<string, unknown> = {
     vercel: !!process.env.VERCEL,
@@ -175,7 +167,7 @@ export async function diagnoseStorage() {
   try {
     await s3().send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
   } catch {
-    // пробный файл остаётся в бакете — не страшно
+    // игнорируем
   }
   return out;
 }
