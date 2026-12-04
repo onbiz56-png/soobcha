@@ -590,3 +590,11 @@ export default function ItemForm({
           Также сохранить этот товар в общий склад товаров (чтобы использовать в других закупках)
         </label>
       )}
+      {onDone && (
+        <div className="pt-2">
+          <button type="button" onClick={onDone} className="btn btn-outline btn-sm">Закрыть</button>
+        </div>
+      )}
+    </ActionForm>
+  );
+}
