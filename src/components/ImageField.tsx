@@ -6,6 +6,7 @@ import { MAX_PRODUCT_IMAGES } from "@/lib/constants";
 const MAX_SIDE = 2000;
 const MAX_SERVER = 4 * 1024 * 1024;
 export const MAX_PHOTOS = MAX_PRODUCT_IMAGES;
+const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
 async function render(bmp: ImageBitmap, maxSide: number, quality: number): Promise<Blob | null> {
   const k = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
@@ -19,8 +20,9 @@ async function render(bmp: ImageBitmap, maxSide: number, quality: number): Promi
   return new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", quality));
 }
 
-async function shrink(file: File): Promise<File> {
-  if (file.type === "image/gif" || file.size < 1_000_000) return file;
+async function normalizeAndShrink(file: File): Promise<File> {
+  const needsConvert = !ALLOWED_TYPES.has(file.type);
+  if (!needsConvert && (file.type === "image/gif" || file.size < 1_000_000)) return file;
   try {
     const bmp = await createImageBitmap(file);
     let blob: Blob | null = null;
@@ -28,15 +30,17 @@ async function shrink(file: File): Promise<File> {
       blob = await render(bmp, side, q);
       if (blob && blob.type === "image/jpeg" && blob.size <= MAX_SERVER - 300_000) break;
     }
-    if (!blob || blob.type !== "image/jpeg" || blob.size >= file.size) return file;
-    return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
+    if (!blob || blob.type !== "image/jpeg") return file;
+    if (!needsConvert && blob.size >= file.size) return file;
+    const baseName = file.name.replace(/\.\w+$/, "") || "photo";
+    return new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
   } catch {
     return file;
   }
 }
 
 async function uploadOne(file: File): Promise<string> {
-  const f = await shrink(file);
+  const f = await normalizeAndShrink(file);
   const signRes = await fetch("/api/upload/sign", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -162,7 +166,7 @@ export default function ImageField({
       )}
 
       <div className="flex flex-wrap items-center gap-3">
-        <input ref={input} type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple={multiline} className="hidden" onChange={(e) => upload(e.target.files)} />
+        <input ref={input} type="file" accept="image/*" multiple={multiline} className="hidden" onChange={(e) => upload(e.target.files)} />
         <button type="button" className="btn btn-outline btn-sm" disabled={!!busy || full} onClick={() => input.current?.click()}>
           {busy || (multiline ? "Загрузить фото" : urls.length ? "Заменить фото" : "Загрузить фото")}
         </button>
