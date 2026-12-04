@@ -176,7 +176,6 @@ export async function saveCampaignAction(_: ActionState, fd: FormData): Promise<
     }
   }
 
-  // Разбор поля brandRef ("b:5" -> бренд 5; "c:12" -> категория бренда 12 и её родительский бренд)
   let brandId: number | null = Number(fd.get("brandId")) || null;
   let brandCategoryId: number | null = Number(fd.get("brandCategoryId")) || null;
   const brandRef = str(fd, "brandRef");
@@ -263,6 +262,26 @@ async function hasActiveItems(campaignId: number) {
   return (r?.n ?? 0) > 0;
 }
 
+/** Удаление закупки целиком */
+export async function deleteCampaignAction(fd: FormData) {
+  const id = Number(fd.get("id"));
+  if (!id) return;
+  const user = await assertManage(id);
+  const redirectTo = str(fd, "redirectTo");
+
+  const [c] = await db.select().from(campaigns).where(eq(campaigns.id, id)).limit(1);
+  if (!c) return;
+
+  const fullTitle = formatCampaignTitle(c);
+  await db.delete(campaigns).where(eq(campaigns.id, id));
+  await audit(user.id, "Удалена закупка", "campaign", id, fullTitle);
+  revalidatePath("/", "layout");
+
+  if (redirectTo) {
+    redirect(redirectTo);
+  }
+}
+
 /* --------------- склад отдельных товаров и сборка закупки (п. 4) --------------- */
 
 export async function saveProductAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -335,7 +354,19 @@ export async function addProductsToCampaignAction(campaignId: number, productIds
   const user = await assertManage(campaignId);
   if (!productIds.length) return { error: "Выберите хотя бы один товар" };
 
-  const selected = await db.select().from(products).where(inArray(products.id, productIds));
+  // Проверяем, какие товары со склада уже добавлены в эту закупку
+  const existingItems = await db
+    .select({ productId: campaignItems.productId })
+    .from(campaignItems)
+    .where(eq(campaignItems.campaignId, campaignId));
+  const existingProductIds = new Set(existingItems.map((i) => i.productId).filter((id): id is number => id != null));
+
+  const uniqueNewIds = Array.from(new Set(productIds)).filter((pid) => !existingProductIds.has(pid));
+  if (!uniqueNewIds.length) {
+    return { error: "Выбранные товары уже добавлены в эту закупку" };
+  }
+
+  const selected = await db.select().from(products).where(inArray(products.id, uniqueNewIds));
   if (!selected.length) return { error: "Товары не найдены" };
 
   const [maxSortRow] = await db
@@ -365,10 +396,16 @@ export async function addProductsToCampaignAction(campaignId: number, productIds
     nextSort += 10;
   }
 
+  const skipped = productIds.length - selected.length;
   await syncCampaignPrice(campaignId);
   await audit(user.id, "Добавлены товары из каталога в закупку", "campaign", campaignId, `Добавлено товаров: ${selected.length}`);
   revalidatePath("/", "layout");
-  return { ok: `Добавлено товаров: ${selected.length}` };
+  return {
+    ok:
+      skipped > 0
+        ? `Добавлено товаров: ${selected.length} (пропущено уже добавленных: ${skipped})`
+        : `Добавлено товаров: ${selected.length}`,
+  };
 }
 
 /* ------------------------- каталог товаров закупки ------------------------- */
@@ -446,6 +483,22 @@ export async function saveItemAction(_: ActionState, fd: FormData): Promise<Acti
     }
   } else {
     let productId: number | null = Number(fd.get("productId")) || null;
+    if (productId) {
+      const [dupProd] = await db
+        .select({ id: campaignItems.id })
+        .from(campaignItems)
+        .where(and(eq(campaignItems.campaignId, campaignId), eq(campaignItems.productId, productId)))
+        .limit(1);
+      if (dupProd) return { error: "Этот товар уже добавлен в закупку" };
+    } else {
+      const [dupTitle] = await db
+        .select({ id: campaignItems.id })
+        .from(campaignItems)
+        .where(and(eq(campaignItems.campaignId, campaignId), ilike(campaignItems.title, title)))
+        .limit(1);
+      if (dupTitle) return { error: "Товар с таким названием уже добавлен в эту закупку" };
+    }
+
     if (!productId && (saveToLibrary || !fd.has("skipLibrary"))) {
       const [createdProd] = await db
         .insert(products)
