@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getUser } from "@/lib/auth";
 import { listPublicCampaigns } from "@/lib/campaigns";
-import { flattenTree } from "@/lib/category-tree";
+import { children, flattenTree, pathTo } from "@/lib/category-tree";
 import { getCategories, getFavIds } from "@/lib/queries";
 import CampaignCard from "./CampaignCard";
 
@@ -37,36 +37,99 @@ export default async function Catalog({
   const now = new Date().toISOString();
   const flatCats = flattenTree(cats);
 
+  // Корневые категории для первой линии
+  const rootCats = flatCats.filter((c) => c.depth === 0);
+
+  // Определяем текущую выбранную категорию и путь от корня до неё
+  const activeCat = category ? cats.find((c) => c.slug === category) : undefined;
+  const activePath = activeCat ? pathTo(cats, activeCat.id) : [];
+  const activeRoot = activePath[0];
+
+  // Подкатегории для второй линии: если у выбранной категории есть дети — показываем их,
+  // иначе если выбран самый глубокий уровень — показываем соседей (детей её родителя)
+  let subCats: typeof cats = [];
+  let subParent = activeCat;
+  if (activeCat) {
+    const directChildren = children(cats, activeCat.id);
+    if (directChildren.length > 0) {
+      subCats = directChildren;
+      subParent = activeCat;
+    } else if (activeCat.parentId != null) {
+      subCats = children(cats, activeCat.parentId);
+      subParent = cats.find((c) => c.id === activeCat.parentId);
+    }
+  }
+
+  const buildHref = (catSlug?: string) => {
+    const sp = new URLSearchParams();
+    if (catSlug) sp.set("category", catSlug);
+    if (params.q) sp.set("q", params.q);
+    if (params.sort) sp.set("sort", params.sort);
+    const qs = sp.toString();
+    return qs ? `${action}?${qs}` : action;
+  };
+
   return (
     <div className="mt-5 space-y-5">
-      {!fixedCategory && flatCats.length > 0 && (
-        <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2 md:mx-0 md:px-0" aria-label="Категории">
-          <Link
-            href={params.q || params.sort ? `${action}?${new URLSearchParams({ ...(params.q ? { q: params.q } : {}), ...(params.sort ? { sort: params.sort } : {}) })}` : action}
-            className={`shrink-0 rounded-full border px-4 py-2 text-sm font-medium transition ${
-              !category ? "border-ink bg-ink text-white" : "border-line bg-white hover:border-ink"
-            }`}
-          >
-            Все категории
-          </Link>
-          {flatCats.map((c) => {
-            const sp = new URLSearchParams();
-            sp.set("category", c.slug);
-            if (params.q) sp.set("q", params.q);
-            if (params.sort) sp.set("sort", params.sort);
-            const active = category === c.slug;
-            return (
+      {!fixedCategory && rootCats.length > 0 && (
+        <div className="space-y-2">
+          {/* Первая линия: корневые категории */}
+          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0" aria-label="Категории">
+            <Link
+              href={buildHref()}
+              className={`shrink-0 rounded-full border px-4 py-2 text-sm font-medium transition ${
+                !category ? "border-ink bg-ink text-white" : "border-line bg-white hover:border-ink"
+              }`}
+            >
+              Все категории
+            </Link>
+            {rootCats.map((c) => {
+              const isRootActive = activeRoot?.id === c.id;
+              return (
+                <Link
+                  key={c.id}
+                  href={buildHref(c.slug)}
+                  className={`shrink-0 rounded-full border px-4 py-2 text-sm font-medium transition ${
+                    isRootActive ? "border-ink bg-ink text-white" : "border-line bg-white hover:border-ink"
+                  }`}
+                >
+                  {c.name}
+                </Link>
+              );
+            })}
+          </div>
+
+          {/* Вторая линия: подкатегории выбранной категории */}
+          {subCats.length > 0 && subParent && (
+            <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0" aria-label="Подкатегории">
               <Link
-                key={c.id}
-                href={`${action}?${sp.toString()}`}
-                className={`shrink-0 rounded-full border px-4 py-2 text-sm font-medium transition ${
-                  active ? "border-ink bg-ink text-white" : "border-line bg-white hover:border-ink"
+                href={buildHref(subParent.slug)}
+                className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
+                  category === subParent.slug
+                    ? "border-ink bg-ink/90 text-white"
+                    : "border-line bg-stone-50 text-muted hover:border-ink hover:text-ink"
                 }`}
               >
-                {c.depth > 0 ? `↳ ${c.name}` : c.name}
+                Все: {subParent.name}
               </Link>
-            );
-          })}
+              {subCats.map((sub) => {
+                const isSubActive = category === sub.slug || activePath.some((p) => p.id === sub.id);
+                return (
+                  <Link
+                    key={sub.id}
+                    href={buildHref(sub.slug)}
+                    className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
+                      isSubActive
+                        ? "border-ink bg-ink/90 text-white"
+                        : "border-line bg-stone-50 hover:border-ink"
+                    }`}
+                  >
+                    {sub.name}
+                  </Link>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
