@@ -21,10 +21,77 @@ const grid3Style = {
   gap: "0.65rem",
 };
 
+type ColorOption = {
+  name: string;
+  colorHex?: string;
+  images: string[];
+  price?: number | null;
+};
+
+type ParsedProductOptions = {
+  hasBoth: boolean;
+  colorLabel: string;
+  sizeLabel: string;
+  colors: ColorOption[];
+  sizes: string[];
+  configs: VariantConfig[];
+};
+
 function getConfigs(it: CampaignItem): VariantConfig[] {
   if (Array.isArray(it.variantConfigs) && it.variantConfigs.length) return it.variantConfigs;
   if (Array.isArray(it.variants) && it.variants.length) return it.variants.map((name) => ({ name, images: [] }));
   return [];
+}
+
+function parseProductOptions(it: CampaignItem): ParsedProductOptions {
+  const configs = getConfigs(it);
+  const labelParts = (it.variantLabel || "Вариант").split("/").map((s) => s.trim());
+  const colorLabel = labelParts[0] || "Цвет";
+  const sizeLabel = labelParts[1] || "Размер";
+
+  const hasSlash = configs.some((c) => c.name.includes(" / "));
+  if (hasSlash) {
+    const colorMap = new Map<string, ColorOption>();
+    const sizeSet = new Set<string>();
+    for (const cfg of configs) {
+      const idx = cfg.name.indexOf(" / ");
+      if (idx > 0) {
+        const cName = cfg.name.slice(0, idx).trim();
+        const sName = cfg.name.slice(idx + 3).trim();
+        if (sName) sizeSet.add(sName);
+        if (cName && !colorMap.has(cName)) {
+          colorMap.set(cName, {
+            name: cName,
+            colorHex: cfg.colorHex,
+            images: Array.isArray(cfg.images) ? cfg.images : [],
+            price: cfg.price,
+          });
+        }
+      }
+    }
+    return {
+      hasBoth: true,
+      colorLabel,
+      sizeLabel,
+      colors: Array.from(colorMap.values()),
+      sizes: Array.from(sizeSet),
+      configs,
+    };
+  }
+
+  return {
+    hasBoth: false,
+    colorLabel,
+    sizeLabel,
+    colors: configs.map((c) => ({
+      name: c.name,
+      colorHex: c.colorHex,
+      images: Array.isArray(c.images) ? c.images : [],
+      price: c.price,
+    })),
+    sizes: [],
+    configs,
+  };
 }
 
 export default function CampaignCatalog({
@@ -39,7 +106,8 @@ export default function CampaignCatalog({
   canJoin: boolean;
 }) {
   const [activeItem, setActiveItem] = useState<CampaignItem | null>(null);
-  const [selectedVariantIdx, setSelectedVariantIdx] = useState<number>(0);
+  const [selectedColorIdx, setSelectedColorIdx] = useState<number>(0);
+  const [selectedSizeIdx, setSelectedSizeIdx] = useState<number>(0);
   const [activePhotoIdx, setActivePhotoIdx] = useState<number>(0);
   const [modalQty, setModalQty] = useState<number>(1);
   const [cart, setCart] = useState<CartEntry[]>([]);
@@ -79,39 +147,63 @@ export default function CampaignCatalog({
   const rest = items.filter((i) => i.sectionId == null || !known.has(i.sectionId));
   if (rest.length) groups.push({ section: null, items: rest });
 
-  function openProduct(it: CampaignItem, variantIdx = 0) {
+  function openProduct(it: CampaignItem, colorIdx = 0, sizeIdx = 0) {
     setActiveItem(it);
-    setSelectedVariantIdx(variantIdx);
+    setSelectedColorIdx(colorIdx);
+    setSelectedSizeIdx(sizeIdx);
     setActivePhotoIdx(0);
     setModalQty(1);
     setJustAdded(false);
   }
 
-  function selectVariant(idx: number) {
-    setSelectedVariantIdx(idx);
+  function selectColor(idx: number) {
+    setSelectedColorIdx(idx);
     setActivePhotoIdx(0);
     setJustAdded(false);
   }
 
-  const modalConfigs = activeItem ? getConfigs(activeItem) : [];
-  const currentConfig = modalConfigs[selectedVariantIdx];
+  function selectSize(idx: number) {
+    setSelectedSizeIdx(idx);
+    setJustAdded(false);
+  }
+
+  const parsedOptions = activeItem ? parseProductOptions(activeItem) : null;
+  const currentColor = parsedOptions?.colors[selectedColorIdx];
+  const currentSize = parsedOptions?.sizes[selectedSizeIdx];
+
+  const resolvedVariantName = (() => {
+    if (!parsedOptions) return "";
+    if (parsedOptions.hasBoth) {
+      const cName = currentColor?.name ?? "";
+      const sName = currentSize ?? "";
+      return cName && sName ? `${cName} / ${sName}` : cName || sName;
+    }
+    return currentColor?.name ?? "";
+  })();
+
+  const matchedConfig = parsedOptions?.configs.find((c) => c.name === resolvedVariantName) ?? parsedOptions?.configs[selectedColorIdx];
+
   const modalPhotos = activeItem
-    ? currentConfig?.images?.length
-      ? currentConfig.images
-      : Array.isArray(activeItem.images) && activeItem.images.length
-        ? activeItem.images
-        : ["/images/hero-mobile.jpg"]
+    ? currentColor?.images?.length
+      ? currentColor.images
+      : matchedConfig?.images?.length
+        ? matchedConfig.images
+        : Array.isArray(activeItem.images) && activeItem.images.length
+          ? activeItem.images
+          : ["/images/hero-mobile.jpg"]
     : [];
+
   const modalPrice = activeItem
-    ? currentConfig?.price && currentConfig.price > 0
-      ? currentConfig.price
-      : activeItem.price
+    ? currentColor?.price && currentColor.price > 0
+      ? currentColor.price
+      : matchedConfig?.price && matchedConfig.price > 0
+        ? matchedConfig.price
+        : activeItem.price
     : 0;
 
   function handleAddToCart() {
     if (!activeItem) return;
-    const variantName = currentConfig?.name ?? "";
-    const key = `${activeItem.id}::${variantName}`;
+    const key = `${activeItem.id}::${resolvedVariantName}`;
     const existingIdx = cart.findIndex((c) => c.key === key);
     const next = [...cart];
     if (existingIdx >= 0) {
@@ -121,7 +213,7 @@ export default function CampaignCatalog({
         key,
         itemId: activeItem.id,
         title: activeItem.title,
-        variant: variantName,
+        variant: resolvedVariantName,
         price: modalPrice,
         qty: modalQty,
         image: modalPhotos[0] ?? null,
@@ -144,7 +236,7 @@ export default function CampaignCatalog({
   return (
     <section id="catalog" className="mt-12">
       <h2 className="text-2xl">Товары закупки</h2>
-      <p className="mt-1 text-sm text-muted">Нажмите на нужный товар, выберите количество и добавьте в корзину.</p>
+      <p className="mt-1 text-sm text-muted">Нажмите на нужный товар, выберите цвет, размер и количество.</p>
 
       {groups.length > 1 && (
         <nav className="mt-4 flex gap-2 overflow-x-auto pb-1" aria-label="Разделы">
@@ -163,14 +255,14 @@ export default function CampaignCatalog({
           <div className="mt-3" style={grid3Style}>
             {g.items.map((it) => {
               const saving = it.retailPrice && it.retailPrice > it.price ? it.retailPrice - it.price : null;
-              const configs = getConfigs(it);
+              const opts = parseProductOptions(it);
               const imgs = Array.isArray(it.images) ? it.images : [];
               const inCartCount = cart.filter((c) => c.itemId === it.id).reduce((s, c) => s + c.qty, 0);
 
               return (
                 <article
                   key={it.id}
-                  onClick={() => openProduct(it, 0)}
+                  onClick={() => openProduct(it, 0, 0)}
                   className="card group flex min-w-0 cursor-pointer flex-col overflow-hidden transition hover:border-olive"
                 >
                   <div className="relative aspect-square overflow-hidden bg-beige sm:aspect-[4/3]">
@@ -197,14 +289,15 @@ export default function CampaignCatalog({
                     <h3 className="line-clamp-2 text-xs font-medium leading-snug group-hover:text-olive sm:text-base">{it.title}</h3>
                     {it.description && <p className="mt-1 hidden line-clamp-2 text-sm text-muted sm:block">{it.description}</p>}
 
-                    {configs.length > 0 && (
+                    {/* Цвета в карточке */}
+                    {opts.colors.length > 0 && (
                       <div className="mt-2 hidden flex-wrap items-center gap-1.5 sm:flex" onClick={(e) => e.stopPropagation()}>
-                        <span className="text-xs text-muted">{it.variantLabel || "Вариант"}:</span>
-                        {configs.map((cfg, idx) => (
+                        <span className="text-xs text-muted">{opts.colorLabel}:</span>
+                        {opts.colors.map((cfg, idx) => (
                           <button
                             key={cfg.name + idx}
                             type="button"
-                            onClick={() => openProduct(it, idx)}
+                            onClick={() => openProduct(it, idx, 0)}
                             title={cfg.name}
                             className="inline-flex items-center gap-1 rounded-full border border-line bg-beige/50 px-2 py-0.5 text-xs hover:border-olive"
                           >
@@ -212,6 +305,23 @@ export default function CampaignCatalog({
                               <span className="h-2.5 w-2.5 rounded-full border border-black/20" style={{ backgroundColor: cfg.colorHex }} />
                             )}
                             <span>{cfg.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Размеры в той же карточке */}
+                    {opts.hasBoth && opts.sizes.length > 0 && (
+                      <div className="mt-1.5 hidden flex-wrap items-center gap-1 sm:flex" onClick={(e) => e.stopPropagation()}>
+                        <span className="text-xs text-muted">{opts.sizeLabel}:</span>
+                        {opts.sizes.map((sz, sIdx) => (
+                          <button
+                            key={sz + sIdx}
+                            type="button"
+                            onClick={() => openProduct(it, 0, sIdx)}
+                            className="rounded border border-line bg-white px-1.5 py-0.5 text-[11px] hover:border-olive"
+                          >
+                            {sz}
                           </button>
                         ))}
                       </div>
@@ -230,7 +340,7 @@ export default function CampaignCatalog({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          openProduct(it, 0);
+                          openProduct(it, 0, 0);
                         }}
                         className="btn btn-outline !min-h-8 !px-2 text-xs w-full sm:!min-h-9 sm:!px-4 sm:text-sm"
                       >
@@ -293,7 +403,7 @@ export default function CampaignCatalog({
         </div>
       )}
 
-      {activeItem && (
+      {activeItem && parsedOptions && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
           onClick={() => setActiveItem(null)}
@@ -350,19 +460,20 @@ export default function CampaignCatalog({
                   )}
                 </div>
 
-                {modalConfigs.length > 0 && (
+                {/* Выбор Цвета */}
+                {parsedOptions.colors.length > 0 && (
                   <div className="mt-4">
                     <p className="mb-2 text-sm font-medium">
-                      {activeItem.variantLabel || "Вариант"}: <span className="text-olive">{currentConfig?.name}</span>
+                      {parsedOptions.colorLabel}: <span className="text-olive">{currentColor?.name}</span>
                     </p>
                     <div className="flex flex-wrap gap-2">
-                      {modalConfigs.map((cfg, idx) => {
-                        const isSelected = idx === selectedVariantIdx;
+                      {parsedOptions.colors.map((cfg, idx) => {
+                        const isSelected = idx === selectedColorIdx;
                         return (
                           <button
                             key={cfg.name + idx}
                             type="button"
-                            onClick={() => selectVariant(idx)}
+                            onClick={() => selectColor(idx)}
                             className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition ${
                               isSelected ? "border-olive bg-olive text-white" : "border-line bg-white hover:border-olive"
                             }`}
@@ -374,6 +485,32 @@ export default function CampaignCatalog({
                               />
                             )}
                             <span>{cfg.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Выбор Размера в той же карточке */}
+                {parsedOptions.hasBoth && parsedOptions.sizes.length > 0 && (
+                  <div className="mt-4">
+                    <p className="mb-2 text-sm font-medium">
+                      {parsedOptions.sizeLabel}: <span className="text-olive">{currentSize}</span>
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {parsedOptions.sizes.map((sz, idx) => {
+                        const isSelected = idx === selectedSizeIdx;
+                        return (
+                          <button
+                            key={sz + idx}
+                            type="button"
+                            onClick={() => selectSize(idx)}
+                            className={`rounded-lg border px-3.5 py-1.5 text-sm font-medium transition ${
+                              isSelected ? "border-olive bg-olive text-white" : "border-line bg-white hover:border-olive"
+                            }`}
+                          >
+                            {sz}
                           </button>
                         );
                       })}
