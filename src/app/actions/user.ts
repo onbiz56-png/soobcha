@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { addresses, favorites, notifications, orders, supportTickets, users } from "@/db/schema";
 import { getUser, requireUser } from "@/lib/auth";
-import { joinCampaign, type JoinLine } from "@/lib/campaigns";
+import { joinCampaign, setOrderStatus, type JoinLine } from "@/lib/campaigns";
 import { notifyAdmins } from "@/lib/notify";
 import type { ActionState } from "@/components/ActionForm";
 
@@ -84,8 +84,10 @@ export async function cancelOrderAction(fd: FormData) {
   const number = str(fd, "number");
   const [o] = await db.select().from(orders).where(and(eq(orders.number, number), eq(orders.userId, user.id))).limit(1);
   if (!o || !["joined", "awaiting_payment"].includes(o.status)) return;
-  await db.update(orders).set({ status: "cancelled", updatedAt: new Date() }).where(eq(orders.id, o.id));
+  const changed = await setOrderStatus(o.id, "cancelled", user.id, ["joined", "awaiting_payment"]);
+  if (!changed) return;
   revalidatePath("/account/orders");
+  revalidatePath("/", "layout");
   redirect(`/account/orders/${number}`);
 }
 
@@ -158,4 +160,3 @@ export async function markNotificationsReadAction() {
   await db.update(notifications).set({ readAt: new Date() }).where(and(eq(notifications.userId, user.id)));
   revalidatePath("/account");
 }
-

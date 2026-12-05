@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { and, count, desc, eq, gte, isNull, ne, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, isNull, ne, notInArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, orderItems, orders, supportTickets, users } from "@/db/schema";
 import { requireStaff } from "@/lib/auth";
 import { withViews } from "@/lib/campaigns";
+import { EXCLUDED_ORDER_STATUSES } from "@/lib/constants";
 import { formatMoney, priceFrom } from "@/lib/format";
 import ProgressBar from "@/components/ProgressBar";
 
@@ -14,6 +15,7 @@ const MARGIN_RATE = 0.15; // базовая доля чистой прибыли
 export default async function AdminHome() {
   const user = await requireStaff();
   const own = user.role === "admin" ? undefined : eq(campaigns.organizerId, user.id);
+  const countedOrders = notInArray(orders.status, [...EXCLUDED_ORDER_STATUSES]);
 
   // Начало текущего дня по МСК (UTC+3)
   const now = new Date();
@@ -49,7 +51,7 @@ export default async function AdminHome() {
       })
       .from(orders)
       .innerJoin(campaigns, eq(campaigns.id, orders.campaignId))
-      .where(and(own, ne(orders.status, "cancelled"), gte(orders.createdAt, startOfDayUtc))),
+      .where(and(own, countedOrders, gte(orders.createdAt, startOfDayUtc))),
     // Общая статистика за всё время
     db
       .select({
@@ -58,7 +60,7 @@ export default async function AdminHome() {
       })
       .from(orders)
       .innerJoin(campaigns, eq(campaigns.id, orders.campaignId))
-      .where(and(own, ne(orders.status, "cancelled"))),
+      .where(and(own, countedOrders)),
     // Топ-10 товаров по количеству продаж
     db
       .select({
@@ -69,7 +71,7 @@ export default async function AdminHome() {
       .from(orderItems)
       .innerJoin(orders, eq(orders.id, orderItems.orderId))
       .innerJoin(campaigns, eq(campaigns.id, orders.campaignId))
-      .where(and(own, ne(orders.status, "cancelled")))
+      .where(and(own, countedOrders))
       .groupBy(orderItems.title)
       .orderBy(desc(sql`sum(${orderItems.quantity})`))
       .limit(10),
@@ -85,7 +87,7 @@ export default async function AdminHome() {
       .from(orders)
       .innerJoin(users, eq(users.id, orders.userId))
       .innerJoin(campaigns, eq(campaigns.id, orders.campaignId))
-      .where(and(own, ne(orders.status, "cancelled")))
+      .where(and(own, countedOrders))
       .groupBy(users.id, users.name, users.email)
       .orderBy(desc(sql`sum(${orders.total})`))
       .limit(5),
