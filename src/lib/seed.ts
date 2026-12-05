@@ -25,9 +25,10 @@ async function ensureSchema() {
 
 export function ensureSeed() {
   if (!seeding) {
-    // run() наполняет пустую базу демо-данными, backfillCatalog() переносит старые закупки в новую модель «каталог внутри закупки»
-    // колонка parent_id добавляется и здесь, чтобы старая база не ломалась, если `drizzle-kit push` ещё не запускали
+    // Демо-данные создаются только при SEED_DEMO_DATA=true; backfillCatalog() переносит старые закупки в новую модель.
+    // Колонка parent_id добавляется и здесь, чтобы старая база не ломалась, если `drizzle-kit push` ещё не запускали.
     seeding = ensureSchema()
+      .then(() => ensureAdmin())
       .then(() => run())
       .then(() => backfillCatalog())
       .catch((e) => {
@@ -38,18 +39,34 @@ export function ensureSeed() {
   return seeding;
 }
 
+/** Создаёт первого администратора только из явно заданных переменных, без известного пароля по умолчанию. */
+async function ensureAdmin() {
+  const [existingAdmin] = await db.select({ id: users.id }).from(users).where(eq(users.role, "admin")).limit(1);
+  if (existingAdmin) return;
+
+  const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD;
+  if (!email && !password) {
+    console.warn("Первый администратор не создан: задайте ADMIN_EMAIL и ADMIN_PASSWORD");
+    return;
+  }
+  if (!email || !password) throw new Error("Для создания администратора нужны ADMIN_EMAIL и ADMIN_PASSWORD");
+  if (password.length < 12) throw new Error("ADMIN_PASSWORD должен содержать минимум 12 символов");
+
+  await db
+    .insert(users)
+    .values({ email, passwordHash: hashPassword(password), name: "Администратор", phone: "", role: "admin" })
+    .onConflictDoNothing();
+}
+
 async function run() {
+  if (process.env.SEED_DEMO_DATA !== "true") return;
+
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(categories);
   if (n > 0) return;
 
-  const adminEmail = (process.env.ADMIN_EMAIL || "admin@example.com").toLowerCase();
-  const adminPassword = process.env.ADMIN_PASSWORD || "admin12345";
-  const [admin] = await db
-    .insert(users)
-    .values({ email: adminEmail, passwordHash: hashPassword(adminPassword), name: "Администратор", phone: "+7 900 000-00-00", role: "admin" })
-    .onConflictDoNothing()
-    .returning();
-  const adminRow = admin ?? (await db.select().from(users).where(eq(users.email, adminEmail)).limit(1))[0];
+  const [adminRow] = await db.select().from(users).where(eq(users.role, "admin")).limit(1);
+  if (!adminRow) throw new Error("Для демонстрационных данных нужен администратор");
 
   const demo = await db
     .insert(users)

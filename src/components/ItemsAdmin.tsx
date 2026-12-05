@@ -19,12 +19,14 @@ export default function ItemsAdmin({
   sections,
   categories = [],
   libraryProducts = [],
+  canManageGlobals = false,
 }: {
   campaignId: number;
   items: CampaignItem[];
   sections: CampaignSection[];
   categories?: Category[];
   libraryProducts?: Product[];
+  canManageGlobals?: boolean;
 }) {
   const [items, setItems] = useState<CampaignItem[]>(initialItems);
   const [dragId, setDragId] = useState<number | null>(null);
@@ -273,7 +275,7 @@ export default function ItemsAdmin({
               <h3 className="text-lg font-medium">Редактирование: {target.title}</h3>
               <button type="button" onClick={() => setEditingId(null)} className="btn btn-outline btn-sm">Закрыть</button>
             </div>
-            <ItemForm campaignId={campaignId} item={target} sections={sections} categories={categories} />
+            <ItemForm campaignId={campaignId} item={target} sections={sections} categories={categories} canManageGlobals={canManageGlobals} />
           </div>
         );
       })()}
@@ -281,7 +283,7 @@ export default function ItemsAdmin({
       <details className="card p-4" open={!items.length}>
         <summary className="cursor-pointer font-medium text-olive">+ Создать новый товар</summary>
         <div className="mt-4 border-t border-line pt-4">
-          <ItemForm campaignId={campaignId} sections={sections} categories={categories} nextSort={nextSort} />
+          <ItemForm campaignId={campaignId} sections={sections} categories={categories} canManageGlobals={canManageGlobals} nextSort={nextSort} />
         </div>
       </details>
     </section>
