@@ -20,9 +20,8 @@ export async function POST(req: Request) {
   if (file.size > MAX_BYTES) return Response.json({ error: "Файл больше 4 МБ" }, { status: 400 });
   const buf = Buffer.from(await file.arrayBuffer());
   const detectedType = detectImageType(buf);
-  if (!detectedType) {
-    const head = buf.subarray(0, 12).toString("hex");
-    return Response.json({ error: `Файл не распознан как изображение (type=${file.type || "empty"}, head=${head})` }, { status: 400 });
+  if (!detectedType || !["image/jpeg", "image/png", "image/webp", "image/gif"].includes(detectedType)) {
+    return Response.json({ error: "Допустимы только JPG, PNG, WebP и GIF" }, { status: 400 });
   }
   try {
     const url = await saveImage(buf, detectedType);

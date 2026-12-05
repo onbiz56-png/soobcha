@@ -3,7 +3,9 @@ import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { detectImageType, matchesImageSignature } from "./image-signatures";
+
+export { detectImageType, matchesImageSignature } from "./image-signatures";
 
 const ENDPOINT = "https://storage.yandexcloud.net";
 const REGION = "ru-central1";
@@ -40,43 +42,12 @@ function s3() {
   return client;
 }
 
-/** Определяет реальный MIME-тип изображения по сигнатуре первых байтов */
-export function detectImageType(buf: Buffer): string | null {
-  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    return "image/jpeg";
-  }
-  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
-    return "image/png";
-  }
-  if (buf.length > 6 && buf.subarray(0, 4).toString("ascii") === "GIF8") {
-    return "image/gif";
-  }
-  if (buf.length > 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") {
-    return "image/webp";
-  }
-  if (buf.length > 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
-    return "image/bmp";
-  }
-  if (buf.length > 12 && buf.subarray(4, 8).toString("ascii") === "ftyp") {
-    const brand = buf.subarray(8, 12).toString("ascii");
-    if (["heic", "heix", "hevc", "hevx"].includes(brand)) return "image/heic";
-    if (["mif1", "msf1", "heif"].includes(brand)) return "image/heif";
-    if (["avif", "avis"].includes(brand)) return "image/avif";
-  }
-  return null;
-}
-
-export function matchesImageSignature(buf: Buffer, type?: string) {
-  const detected = detectImageType(buf);
-  if (!detected) return false;
-  if (!type) return true;
-  return true;
-}
-
 /** Сохраняет изображение и возвращает постоянную ссылку на него */
 export async function saveImage(buf: Buffer, type: string): Promise<string> {
-  const resolvedType = detectImageType(buf) ?? type;
-  const ext = EXT_BY_TYPE[resolvedType] ?? "jpg";
+  if (!matchesImageSignature(buf, type)) throw new Error("IMAGE_TYPE_MISMATCH");
+  const resolvedType = detectImageType(buf)!;
+  const ext = EXT_BY_TYPE[resolvedType];
+  if (!ext) throw new Error("UNSUPPORTED_IMAGE");
   const name = `${Date.now()}-${randomBytes(6).toString("hex")}.${ext}`;
 
   if (isStorageConfigured()) {
@@ -102,25 +73,8 @@ export async function saveImage(buf: Buffer, type: string): Promise<string> {
 }
 
 function publicUrl(key: string) {
-  const base = (process.env.YC_S3_PUBLIC_URL ?? `${ENDPOINT}/${process.env.YC_S3_BUCKET}`).replace(/\/+\$/, "");
+  const base = (process.env.YC_S3_PUBLIC_URL ?? `${ENDPOINT}/${process.env.YC_S3_BUCKET}`).replace(/\/+$/, "");
   return `${base}/${key}`;
-}
-
-export async function createDirectUpload(type: string): Promise<{ uploadUrl: string; url: string } | null> {
-  if (!isStorageConfigured()) {
-    if (process.env.VERCEL) throw new Error("STORAGE_NOT_CONFIGURED");
-    return null;
-  }
-  const safeType = type && EXT_BY_TYPE[type] ? type : "image/jpeg";
-  const ext = EXT_BY_TYPE[safeType] ?? "jpg";
-  const name = `${Date.now()}-${randomBytes(6).toString("hex")}.${ext}`;
-  const key = `uploads/${name}`;
-  const uploadUrl = await getSignedUrl(
-    s3(),
-    new PutObjectCommand({ Bucket: process.env.YC_S3_BUCKET!, Key: key, ContentType: safeType }),
-    { expiresIn: 300 },
-  );
-  return { uploadUrl, url: publicUrl(key) };
 }
 
 const HINTS: Record<string, string> = {

@@ -41,39 +41,9 @@ async function normalizeAndShrink(file: File): Promise<File> {
 
 async function uploadOne(file: File): Promise<string> {
   const f = await normalizeAndShrink(file);
-  const contentType = f.type || "image/jpeg";
-  let directFail = "";
-
-  // 1. Пробуем прямую загрузку через подписанный URL (если доступна)
-  try {
-    const signRes = await fetch("/api/upload/sign", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ type: contentType, size: f.size }),
-    });
-    if (signRes.ok) {
-      const sign = await signRes.json().catch(() => null);
-      if (sign?.mode === "direct" && sign.uploadUrl && sign.url) {
-        try {
-          const put = await fetch(sign.uploadUrl, {
-            method: "PUT",
-            headers: { "content-type": contentType },
-            body: f,
-          });
-          if (put.ok) return sign.url as string;
-          directFail = `облако ответило ${put.status}`;
-        } catch {
-          directFail = "браузер не смог связаться с облаком";
-        }
-      }
-    }
-  } catch {
-    // Игнорируем сбой sign и переходим к загрузке через сервер /api/upload
-  }
-
-  // 2. Загрузка через серверный маршрут /api/upload
+  // Загружаем только через сервер: он проверяет реальный размер и сигнатуру изображения.
   if (f.size > MAX_SERVER) {
-    throw new Error(`Файл больше 4 МБ (${directFail || "выберите файл меньшего размера"}).`);
+    throw new Error("Файл больше 4 МБ. Выберите файл меньшего размера.");
   }
   const fd = new FormData();
   fd.append("file", f);
