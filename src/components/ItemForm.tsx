@@ -106,6 +106,7 @@ export default function ItemForm({
   categories = [],
   nextSort = 0,
   standalone = false,
+  canManageGlobals = false,
   defaultCnyRate = 13,
   defaultUsdRate = 92,
   onDone,
@@ -116,6 +117,7 @@ export default function ItemForm({
   categories?: Category[];
   nextSort?: number;
   standalone?: boolean;
+  canManageGlobals?: boolean;
   defaultCnyRate?: number;
   defaultUsdRate?: number;
   onDone?: () => void;
@@ -345,9 +347,11 @@ export default function ItemForm({
         <div>
           <div className="flex items-center justify-between">
             <label className="label !mb-1" htmlFor={`${k}-cat`}>Категория товара</label>
-            <button type="button" onClick={() => setNewCatOpen((v) => !v)} className="text-xs font-medium text-olive underline">
-              {newCatOpen ? "Отмена" : "+ Новая категория"}
-            </button>
+            {canManageGlobals && (
+              <button type="button" onClick={() => setNewCatOpen((v) => !v)} className="text-xs font-medium text-olive underline">
+                {newCatOpen ? "Отмена" : "+ Новая категория"}
+              </button>
+            )}
           </div>
           <select
             id={`${k}-cat`}
@@ -364,7 +368,7 @@ export default function ItemForm({
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
           </select>
-          {newCatOpen && (
+          {canManageGlobals && newCatOpen && (
             <div className="mt-2 flex gap-2">
               <input
                 value={newCatName}
@@ -382,7 +386,7 @@ export default function ItemForm({
         <div>
           <div className="flex items-center justify-between">
             <label className="label !mb-1" htmlFor={`${k}-subcat`}>Подкатегория</label>
-            {categoryId && (
+            {canManageGlobals && categoryId && (
               <button type="button" onClick={() => setNewSubOpen((v) => !v)} className="text-xs font-medium text-olive underline">
                 {newSubOpen ? "Отмена" : "+ Новая подкатегория"}
               </button>
@@ -401,7 +405,7 @@ export default function ItemForm({
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
           </select>
-          {newSubOpen && categoryId && (
+          {canManageGlobals && newSubOpen && categoryId && (
             <div className="mt-2 flex gap-2">
               <input
                 value={newSubName}
@@ -798,7 +802,7 @@ export default function ItemForm({
         </label>
       </div>
 
-      {!standalone && !item?.id && (
+      {canManageGlobals && !standalone && !item?.id && (
         <label className="flex items-center gap-2 text-xs text-muted">
           <input type="checkbox" name="saveToLibrary" defaultChecked className="h-4 w-4 accent-[#73765d]" />
           Также сохранить этот товар в общий склад товаров (чтобы использовать в других закупках)
