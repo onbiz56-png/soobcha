@@ -3,13 +3,15 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { loginAction } from "@/app/actions/auth";
 import { getUser } from "@/lib/auth";
+import { safeLocalPath } from "@/lib/redirects";
 import ActionForm from "@/components/ActionForm";
 
 export const metadata: Metadata = { title: "Вход", robots: { index: false } };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
-  const { next = "" } = await searchParams;
-  if (await getUser()) redirect(next.startsWith("/") ? next : "/account");
+  const requestedNext = (await searchParams).next ?? "";
+  const next = safeLocalPath(requestedNext, "");
+  if (await getUser()) redirect(next || "/account");
   return (
     <div className="container-x grid place-items-center py-12">
       <div className="card w-full max-w-md p-6 md:p-8">

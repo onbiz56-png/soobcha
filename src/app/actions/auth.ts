@@ -5,12 +5,8 @@ import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { createSession, destroySession, hashPassword, verifyPassword } from "@/lib/auth";
+import { safeLocalPath } from "@/lib/redirects";
 import type { ActionState } from "@/components/ActionForm";
-
-const safeNext = (n: FormDataEntryValue | null) => {
-  const s = typeof n === "string" ? n : "";
-  return s.startsWith("/") && !s.startsWith("//") ? s : "/account";
-};
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 
@@ -31,7 +27,7 @@ export async function registerAction(_: ActionState, fd: FormData): Promise<Acti
     .values({ name, email, phone, passwordHash: hashPassword(password) })
     .returning();
   await createSession(u.id);
-  redirect(safeNext(fd.get("next")));
+  redirect(safeLocalPath(fd.get("next")));
 }
 
 export async function loginAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -41,7 +37,7 @@ export async function loginAction(_: ActionState, fd: FormData): Promise<ActionS
   if (!u || !verifyPassword(password, u.passwordHash)) return { error: "Неверная почта или пароль" };
   await createSession(u.id);
   const next = fd.get("next");
-  redirect(typeof next === "string" && next ? safeNext(next) : u.role === "buyer" ? "/account" : "/admin");
+  redirect(typeof next === "string" && next ? safeLocalPath(next) : u.role === "buyer" ? "/account" : "/admin");
 }
 
 export async function logoutAction() {

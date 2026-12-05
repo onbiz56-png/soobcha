@@ -4,13 +4,9 @@ import { campaigns, orders, users } from "@/db/schema";
 import { getUser, isStaff } from "@/lib/auth";
 import { getOrderLines, lineLabel } from "@/lib/catalog";
 import { DELIVERY_METHODS, ORDER_STATUSES, type OrderStatus } from "@/lib/constants";
+import { csvCell } from "@/lib/csv";
 
 export const dynamic = "force-dynamic";
-
-const cell = (v: unknown) => {
-  const s = v == null ? "" : String(v);
-  return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
 
 /** CSV с разделителем «;» и BOM — открывается в Excel без настроек */
 export async function GET(req: Request) {
@@ -49,7 +45,7 @@ export async function GET(req: Request) {
         o.paidAt?.toISOString() ?? "",
         o.comment,
       ]
-        .map(cell)
+        .map(csvCell)
         .join(";"),
     );
   }

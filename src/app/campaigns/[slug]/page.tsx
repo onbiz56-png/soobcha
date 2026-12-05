@@ -9,6 +9,7 @@ import { pathTo } from "@/lib/category-tree";
 import { CAMPAIGN_STATUSES, DELIVERY_METHODS, type CampaignStatus } from "@/lib/constants";
 import { formatDate, priceFrom } from "@/lib/format";
 import { getCategories, getFavIds } from "@/lib/queries";
+import { serializeJsonLd } from "@/lib/json-ld";
 import CampaignCatalog from "@/components/CampaignCatalog";
 import Countdown from "@/components/Countdown";
 import RichText from "@/components/RichText";
@@ -31,7 +32,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 export default async function CampaignPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const [v, user] = await Promise.all([getCampaignBySlug(slug), getUser()]);
-  if (!v || (v.c.status === "draft" && !isStaff(user))) notFound();
+  const canPreviewDraft = user?.role === "admin" || (user?.role === "organizer" && v?.c.organizerId === user.id);
+  if (!v || (v.c.status === "draft" && !canPreviewDraft)) notFound();
   const { c } = v;
   const [favs, items, sections, allCats, brandCtx, defaultTerms] = await Promise.all([
     getFavIds(user?.id),
@@ -69,7 +71,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
 
   return (
     <div className="container-x pt-6">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }} />
       <nav className="mb-4 text-sm text-muted">
         <Link href="/catalog" className="hover:text-olive">Каталог</Link>
         {catPath.map((k) => (
@@ -91,7 +93,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
           </>
         )}
       </nav>
-      {c.status === "draft" && <p className="mb-4 rounded-xl bg-beige px-4 py-3 text-sm">Черновик — виден только сотрудникам.</p>}
+      {c.status === "draft" && <p className="mb-4 rounded-xl bg-beige px-4 py-3 text-sm">Черновик — виден администратору и организатору закупки.</p>}
 
       <div className="grid gap-8 lg:grid-cols-[1.2fr_1fr] lg:gap-12">
         <Gallery images={c.images} alt={v.displayTitle} />

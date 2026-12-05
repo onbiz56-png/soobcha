@@ -161,6 +161,7 @@ export default async function AdminCampaignPage({
         sections={sections}
         categories={cats}
         libraryProducts={libraryProducts}
+        canManageGlobals={user.role === "admin"}
       />
 
       <section>

@@ -1,5 +1,5 @@
 import { deleteProductAction } from "@/app/actions/admin";
-import { requireStaff } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { listProducts } from "@/lib/catalog";
 import { formatMoney } from "@/lib/format";
 import { getCategories } from "@/lib/queries";
@@ -8,7 +8,7 @@ import ItemForm from "@/components/ItemForm";
 export const dynamic = "force-dynamic";
 
 export default async function AdminProductsPage() {
-  await requireStaff();
+  await requireAdmin();
   const [products, categories] = await Promise.all([listProducts(), getCategories()]);
   const catMap = new Map(categories.map((c) => [c.id, c.name]));
 
@@ -24,7 +24,7 @@ export default async function AdminProductsPage() {
       <details className="card p-5" open={!products.length}>
         <summary className="cursor-pointer text-lg font-medium text-olive">+ Создать новый товар</summary>
         <div className="mt-4 border-t border-line pt-4">
-          <ItemForm standalone categories={categories} />
+          <ItemForm standalone categories={categories} canManageGlobals />
         </div>
       </details>
 
@@ -49,7 +49,7 @@ export default async function AdminProductsPage() {
             </summary>
 
             <div className="mt-4 space-y-4 border-t border-line pt-4">
-              <ItemForm standalone item={p} categories={categories} />
+              <ItemForm standalone item={p} categories={categories} canManageGlobals />
               <form action={deleteProductAction}>
                 <input type="hidden" name="id" value={p.id} />
                 <button className="btn btn-outline btn-sm text-[#8a3a28]">Удалить со склада</button>

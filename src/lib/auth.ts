@@ -32,7 +32,8 @@ export async function createSession(userId: number) {
   jar.set(COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.COOKIE_SECURE === "true",
+    // В production защищённая cookie обязательна; COOKIE_SECURE включает её для локального HTTPS.
+    secure: process.env.NODE_ENV === "production" || process.env.COOKIE_SECURE === "true",
     path: "/",
     expires: expiresAt,
   });
