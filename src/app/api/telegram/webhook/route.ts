@@ -11,7 +11,9 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(req: Request) {
   const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
-  if (secret && req.headers.get("x-telegram-bot-api-secret-token") !== secret) {
+  // Публичный webhook без обязательного секрета принимать нельзя.
+  if (!secret) return Response.json({ ok: false, error: "Webhook не настроен" }, { status: 503 });
+  if (req.headers.get("x-telegram-bot-api-secret-token") !== secret) {
     return Response.json({ ok: false }, { status: 401 });
   }
   const update = (await req.json().catch(() => null)) as { message?: { text?: string; chat?: { id: number } } } | null;
