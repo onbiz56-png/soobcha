@@ -35,6 +35,7 @@ import {
 } from "@/lib/constants";
 import { descendantIds, MAX_CATEGORY_DEPTH, pathTo } from "@/lib/category-tree";
 import { slugify } from "@/lib/format";
+import { safeLocalPath } from "@/lib/redirects";
 import { audit, notifyMany, notifyUser } from "@/lib/notify";
 import type { ActionState } from "@/components/ActionForm";
 
@@ -278,14 +279,14 @@ export async function deleteCampaignAction(fd: FormData) {
   revalidatePath("/", "layout");
 
   if (redirectTo) {
-    redirect(redirectTo);
+    redirect(safeLocalPath(redirectTo, "/admin/campaigns"));
   }
 }
 
 /* --------------- склад отдельных товаров и сборка закупки (п. 4) --------------- */
 
 export async function saveProductAction(_: ActionState, fd: FormData): Promise<ActionState> {
-  const user = await requireStaff();
+  const user = await requireAdmin();
   const id = Number(fd.get("id")) || 0;
   const title = str(fd, "title");
   const price = intOrNull(str(fd, "price"));
@@ -339,7 +340,7 @@ export async function saveProductAction(_: ActionState, fd: FormData): Promise<A
 }
 
 export async function deleteProductAction(fd: FormData) {
-  const user = await requireStaff();
+  const user = await requireAdmin();
   const id = Number(fd.get("id"));
   if (!id) return;
   const del = await db.delete(products).where(eq(products.id, id)).returning({ title: products.title });
@@ -463,7 +464,7 @@ export async function saveItemAction(_: ActionState, fd: FormData): Promise<Acti
       .returning({ id: campaignItems.id, productId: campaignItems.productId });
     if (!upd.length) return { error: "Товар не найден" };
 
-    if (upd[0].productId) {
+    if (upd[0].productId && user.role === "admin") {
       await db
         .update(products)
         .set({
@@ -499,7 +500,7 @@ export async function saveItemAction(_: ActionState, fd: FormData): Promise<Acti
       if (dupTitle) return { error: "Товар с таким названием уже добавлен в эту закупку" };
     }
 
-    if (!productId && (saveToLibrary || !fd.has("skipLibrary"))) {
+    if (!productId && user.role === "admin" && (saveToLibrary || !fd.has("skipLibrary"))) {
       const [createdProd] = await db
         .insert(products)
         .values({
@@ -665,7 +666,7 @@ export async function changeOrderStatusAction(fd: FormData) {
 /* ----------------------- категории, баннеры, пользователи ----------------------- */
 
 export async function quickCreateCategoryAction(nameRaw: string, parentIdRaw: number | null) {
-  const user = await requireStaff();
+  const user = await requireAdmin();
   const name = nameRaw.trim();
   if (name.length < 2) return { error: "Укажите название (минимум 2 символа)" };
   const parentId = parentIdRaw && parentIdRaw > 0 ? parentIdRaw : null;
