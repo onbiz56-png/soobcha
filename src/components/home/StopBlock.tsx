@@ -42,7 +42,7 @@ export default function StopBlock({
         <div>
           <h2 className="text-3xl">В процессе</h2>
           <p className="mt-1 text-sm text-muted">
-            Закупка закрывается, когда наберём {formatWeight(target)}. Оплата — только после стопа.
+            Закупка закрывается, когда наберём {formatWeight(target)}. Оплата в 2 этапа: сначала товар, затем доставка по счёту (7 дней на оплату).
           </p>
         </div>
         <Link href={`/campaigns/${slug}`} className="btn btn-outline btn-sm">
