@@ -174,7 +174,7 @@ export default function ShopCheckoutForm({
 
         <div className="card space-y-3 p-5 text-sm">
           <p>
-            <strong>Деньги сейчас не списываются.</strong> Когда закупка наберёт вес стопа, мы пришлём реквизиты для оплаты. Если стоп не будет набран — заказ отменится без оплаты.
+            <strong>Деньги сейчас не списываются.</strong> Оплата в 2 этапа: после стопа пришлём реквизиты для оплаты товара, затем выставим счёт за доставку (оплатить в течение 7 дней). Если стоп не будет набран — заказ отменится без оплаты.
           </p>
           <label className="flex items-start gap-3">
             <input type="checkbox" name="terms" className="mt-1 h-4 w-4 accent-[#73765d]" />

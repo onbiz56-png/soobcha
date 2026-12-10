@@ -114,7 +114,7 @@ export default function GlobalCartView({ commissionPercent }: { commissionPercen
             <span>{formatMoney(total)}</span>
           </div>
         </div>
-        <p className="text-xs text-muted">Деньги сейчас не списываются. Оплата — после набора веса стопа, реквизиты придут в личный кабинет.</p>
+        <p className="text-xs text-muted">Деньги сейчас не списываются. Оплата в 2 этапа: товар — после стопа (реквизиты придут в личный кабинет), доставка — по счёту, в течение 7 дней.</p>
         <Link href="/checkout" className="btn btn-primary w-full">
           Оформить заказ →
         </Link>

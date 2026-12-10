@@ -177,7 +177,7 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
                 </li>
               )}
               <li>
-                <span className="text-muted">Оплата: </span>после стопа — по реквизитам, которые придут в личный кабинет и мессенджер.
+                <span className="text-muted">Оплата в 2 этапа: </span>сначала товар после стопа (реквизиты придут в личный кабинет и мессенджер), затем доставка по счёту — в течение 7 дней.
               </li>
               {terms.refundRules && (
                 <li>
