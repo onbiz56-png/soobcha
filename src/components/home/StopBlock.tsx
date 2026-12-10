@@ -17,7 +17,7 @@ type Props = {
 
 const statBox = "rounded-2xl border border-line bg-milk px-4 py-3";
 
-/** Блок «Сейчас собираем»: прогресс по весу, остаток до стопа и прогноз доставки */
+/** Блок «В процессе»: прогресс по весу, остаток до стопа и прогноз доставки */
 export default function StopBlock({
   slug,
   title,
@@ -40,7 +40,7 @@ export default function StopBlock({
     <section className="container-x mt-14">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-3xl">Сейчас собираем</h2>
+          <h2 className="text-3xl">В процессе</h2>
           <p className="mt-1 text-sm text-muted">
             Закупка закрывается, когда наберём {formatWeight(target)}. Оплата — только после стопа.
           </p>

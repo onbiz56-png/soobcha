@@ -45,7 +45,7 @@ export default function HomeHero({ banner, commissionPercent, minKg, deliveryDay
               Смотреть каталог
             </Link>
             <Link href="/campaigns" className="btn border border-white/50 text-white hover:bg-white/10">
-              Что собираем сейчас
+              В процессе
             </Link>
           </div>
         </div>
