@@ -11,6 +11,8 @@ import {
   campaignSections,
   campaigns,
   categories,
+  favorites,
+  orderItems,
   orders,
   products,
   settings,
@@ -284,6 +286,95 @@ async function hasActiveItems(campaignId: number) {
     .from(campaignItems)
     .where(and(eq(campaignItems.campaignId, campaignId), eq(campaignItems.isActive, true)));
   return (r?.n ?? 0) > 0;
+}
+
+/** Сохранить только товары, удалить закупки/заказы и создать одну общую закупку */
+export async function resetShopToSingleCampaignAction(fd: FormData): Promise<ActionState> {
+  const user = await requireAdmin();
+  if (str(fd, "confirm") !== "DELETE_ALL") return { error: "Подтвердите удаление" };
+
+  // 1. Сохраняем товары: склад + товары закупок без привязки к складу (дедуп по названию)
+  const lib = await db.select().from(products);
+  const allItems = await db.select().from(campaignItems);
+  const seen = new Set<string>();
+  type Keep = { title: string; description: string; categoryId: number | null; subcategoryId: number | null; images: string[]; price: number; retailPrice: number | null; weightGrams: number; variantLabel: string; variants: string[]; variantConfigs: import("@/db/schema").VariantConfig[]; productId: number | null };
+  const keep: Keep[] = [];
+  for (const pr of lib) {
+    const k = pr.title.trim().toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    keep.push({ title: pr.title, description: pr.description, categoryId: pr.categoryId, subcategoryId: pr.subcategoryId, images: pr.images ?? [], price: pr.price, retailPrice: pr.retailPrice, weightGrams: pr.weightGrams ?? 0, variantLabel: pr.variantLabel, variants: pr.variants ?? [], variantConfigs: pr.variantConfigs ?? [], productId: pr.id });
+  }
+  for (const it of allItems) {
+    const k = it.title.trim().toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    keep.push({ title: it.title, description: it.description, categoryId: it.categoryId, subcategoryId: it.subcategoryId, images: it.images ?? [], price: it.price, retailPrice: it.retailPrice, weightGrams: it.weightGrams ?? 0, variantLabel: it.variantLabel, variants: it.variants ?? [], variantConfigs: it.variantConfigs ?? [], productId: it.productId });
+  }
+  if (!keep.length) return { error: "Товаров не найдено — нечего сохранять. Сначала добавьте товары." };
+
+  const defaults = await getDefaultCampaignTerms();
+  const { getShopSettings } = await import("@/lib/shop-settings");
+  const shop = await getShopSettings();
+  const now = new Date();
+
+  await db.transaction(async (tx) => {
+    // 2. Удаляем заказы/избранное/закупки (каскад снесёт позиции и товары закупок)
+    await tx.delete(favorites);
+    await tx.delete(orderItems);
+    await tx.delete(orders);
+    await tx.delete(campaigns);
+
+    // 3. Одна общая закупка со стопом по весу
+    const minPrice = Math.min(...keep.map((k) => k.price));
+    const [c] = await tx
+      .insert(campaigns)
+      .values({
+        campaignNumber: 1,
+        slug: "obschaya-zakupka",
+        title: "Общая закупка",
+        brand: "",
+        shortDescription: "Одна общая закупка на весь магазин. Стоп — при наборе веса.",
+        description: "Одна общая закупка на весь магазин. Стоп — при наборе веса, доставка до организатора — через 35 дней после стопа.",
+        images: keep[0]?.images?.slice(0, 1) ?? [],
+        unitPrice: minPrice,
+        goalType: "weight",
+        goalTarget: Math.round(shop.minWeightKg * 1000),
+        startsAt: now,
+        endsAt: new Date(now.getTime() + 30 * 86400000),
+        status: "open",
+        deliveryMethods: defaults.deliveryMethods,
+        organizerId: user.id,
+      })
+      .returning({ id: campaigns.id });
+
+    // 4. Возвращаем товары в общую закупку
+    let sort = 0;
+    for (const k of keep) {
+      await tx.insert(campaignItems).values({
+        campaignId: c.id,
+        productId: k.productId,
+        title: k.title,
+        description: k.description,
+        categoryId: k.categoryId,
+        subcategoryId: k.subcategoryId,
+        images: k.images.slice(0, MAX_PRODUCT_IMAGES),
+        price: k.price,
+        retailPrice: k.retailPrice,
+        weightGrams: k.weightGrams,
+        variantLabel: k.variantLabel,
+        variants: k.variants,
+        variantConfigs: k.variantConfigs,
+        sortOrder: sort,
+        isActive: true,
+      });
+      sort += 10;
+    }
+  });
+
+  await audit(user.id, "Сброс магазина: сохранены только товары", "campaign", "reset", `Товаров сохранено: ${keep.length}, создана одна общая закупка`);
+  revalidatePath("/", "layout");
+  return { ok: `Готово: сохранено товаров ${keep.length}, создана одна общая закупка (стоп ${shop.minWeightKg} кг).` };
 }
 
 /** Удаление закупки целиком */
