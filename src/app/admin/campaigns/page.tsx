@@ -74,6 +74,9 @@ export default async function AdminCampaigns({ searchParams }: { searchParams: P
                   <div className="flex flex-wrap items-center gap-1.5">
                     <CampaignStatusSelect campaignId={v.c.id} status={v.c.status} />
                     {v.pendingDecision && <span className="badge badge-olive text-[10px]">Нужно решение</span>}
+                    {v.c.status !== "open" && v.c.status !== "goal_reached" && v.c.status !== "scheduled" && (
+                      <span className="badge text-[10px] !border-amber-300 !bg-amber-50 !text-amber-800">Товары не видны в каталоге</span>
+                    )}
                   </div>
                 </td>
                 <td className="whitespace-nowrap">{v.items.count ? priceFrom(v.items.min, v.items.max) : "—"}</td>

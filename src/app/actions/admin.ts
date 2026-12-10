@@ -411,9 +411,43 @@ async function getActiveCampaignId(): Promise<number | null> {
 }
 
 /** Добавить товар склада в активную закупку, если его там ещё нет */
+/** Создать общую закупку, если активной нет (магазин не должен оставаться пустым) */
+async function ensureActiveCampaign(): Promise<number> {
+  const existing = await getActiveCampaignId();
+  if (existing) return existing;
+  const defaults = await getDefaultCampaignTerms();
+  const { getShopSettings } = await import("@/lib/shop-settings");
+  const shop = await getShopSettings();
+  const [owner] = await db.select({ id: users.id }).from(users).orderBy(asc(users.id)).limit(1);
+  const now = new Date();
+  const base = "obschaya-zakupka";
+  const [taken] = await db.select({ id: campaigns.id }).from(campaigns).where(eq(campaigns.slug, base)).limit(1);
+  const slug = taken ? `${base}-${Date.now().toString(36)}` : base;
+  const [created] = await db
+    .insert(campaigns)
+    .values({
+      campaignNumber: 1,
+      slug,
+      title: "Общая закупка",
+      brand: "",
+      shortDescription: "Одна общая закупка на весь магазин. Стоп — при наборе веса.",
+      description: "Одна общая закупка на весь магазин. Стоп — при наборе веса, доставка до организатора — через 35 дней после стопа.",
+      images: [],
+      unitPrice: 0,
+      goalType: "weight",
+      goalTarget: Math.round(shop.minWeightKg * 1000),
+      startsAt: now,
+      endsAt: new Date(now.getTime() + 365 * 86400000),
+      status: "open",
+      deliveryMethods: defaults.deliveryMethods,
+      organizerId: owner?.id ?? null,
+    })
+    .returning({ id: campaigns.id });
+  return created.id;
+}
+
 async function ensureProductInActiveCampaign(productId: number) {
-  const campaignId = await getActiveCampaignId();
-  if (!campaignId) return false;
+  const campaignId = await ensureActiveCampaign();
   const [prod] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
   if (!prod || !prod.isActive) return false;
   const [existing] = await db
@@ -450,8 +484,7 @@ async function ensureProductInActiveCampaign(productId: number) {
 /** Показать все товары склада в каталоге (добавить «сирот» в активную закупку) */
 export async function syncWarehouseToActiveCampaignAction(): Promise<ActionState> {
   const user = await requireAdmin();
-  const campaignId = await getActiveCampaignId();
-  if (!campaignId) return { error: "Нет активной закупки. Создайте закупку со статусом «Открыта»." };
+  const campaignId = await ensureActiveCampaign();
   const all = await db.select().from(products).where(eq(products.isActive, true));
   const linked = await db
     .select({ productId: campaignItems.productId })

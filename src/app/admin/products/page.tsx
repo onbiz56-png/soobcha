@@ -2,7 +2,7 @@ import Link from "next/link";
 import { deleteProductAction, syncWarehouseToActiveCampaignAction } from "@/app/actions/admin";
 import { db } from "@/db";
 import { campaignItems, campaigns } from "@/db/schema";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { requireAdmin } from "@/lib/auth";
 import { listProducts } from "@/lib/catalog";
 import { formatMoney, formatWeight } from "@/lib/format";
@@ -23,15 +23,28 @@ export default async function AdminProductsPage({ searchParams }: { searchParams
   const subFilter = Number(sp.subcategoryId) || 0;
 
   const [all, categories] = await Promise.all([listProducts(), getCategories()]);
-  const activeCampaigns = await db
-    .select({ id: campaigns.id })
-    .from(campaigns)
-    .where(and(inArray(campaigns.status, ["open", "goal_reached", "scheduled"]), isNull(campaigns.archivedAt)));
-  const activeIds = activeCampaigns.map((c) => c.id);
-  const linkedRows = activeIds.length
-    ? await db.select({ productId: campaignItems.productId }).from(campaignItems).where(inArray(campaignItems.campaignId, activeIds))
-    : [];
-  const linkedIds = new Set(linkedRows.map((r) => r.productId).filter((id): id is number => id != null));
+  const links = await db
+    .select({
+      productId: campaignItems.productId,
+      campaignId: campaignItems.campaignId,
+      status: campaigns.status,
+      archivedAt: campaigns.archivedAt,
+    })
+    .from(campaignItems)
+    .innerJoin(campaigns, eq(campaigns.id, campaignItems.campaignId));
+  const ACTIVE = ["open", "goal_reached", "scheduled"];
+  const linkedIds = new Set(
+    links
+      .filter((l) => l.status && ACTIVE.includes(l.status) && !l.archivedAt)
+      .map((l) => l.productId)
+      .filter((id): id is number => id != null),
+  );
+  const hiddenIds = new Set(
+    links
+      .filter((l) => !(l.status && ACTIVE.includes(l.status) && !l.archivedAt))
+      .map((l) => l.productId)
+      .filter((id): id is number => id != null && !linkedIds.has(id)),
+  );
   const orphanCount = all.filter((pr) => pr.isActive && !linkedIds.has(pr.id)).length;
   const flat = flattenTree(categories);
   const catById = new Map(categories.map((c) => [c.id, c]));
@@ -186,6 +199,8 @@ export default async function AdminProductsPage({ searchParams }: { searchParams
                                 <p className="mt-0.5">
                                   {linkedIds.has(p.id) ? (
                                     <span className="badge badge-olive text-[10px]">В каталоге</span>
+                                  ) : hiddenIds.has(p.id) ? (
+                                    <span className="badge text-[10px] !border-amber-300 !bg-amber-50 !text-amber-800">Закупка не открыта — не виден</span>
                                   ) : (
                                     <span className="badge text-[10px] !border-amber-300 !bg-amber-50 !text-amber-800">Не в каталоге</span>
                                   )}
