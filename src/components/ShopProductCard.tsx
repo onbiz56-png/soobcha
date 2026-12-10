@@ -4,7 +4,7 @@ import { formatMoney } from "@/lib/format";
 import AddToCartButton from "./AddToCartButton";
 
 export default function ShopProductCard({ p }: { p: ShopProduct }) {
-  const cover = Array.isArray(p.images) && p.images[0] ? p.images[0] : "/images/hero-mobile.jpg";
+  const cover = Array.isArray(p.images) && p.images[0] ? p.images[0] : null;
   const discount = p.retailPrice && p.retailPrice > p.price ? Math.round(((p.retailPrice - p.price) / p.retailPrice) * 100) : null;
   const canBuy = p.campaignStatus === "open" || p.campaignStatus === "goal_reached";
   const firstVariant = p.variants?.[0] ?? "";
@@ -12,8 +12,14 @@ export default function ShopProductCard({ p }: { p: ShopProduct }) {
   return (
     <article className="card group relative flex min-w-0 flex-col overflow-hidden transition hover:border-olive">
       <Link href={`/product/${p.id}`} className="relative block aspect-square overflow-hidden bg-beige">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={cover} alt={p.title} loading="lazy" className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
+        {cover ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={cover} alt={p.title} loading="lazy" className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
+        ) : (
+          <div className="grid h-full w-full place-items-center bg-gradient-to-br from-beige to-milk">
+            <span className="serif text-3xl text-olive/40">{p.title.slice(0, 1)}</span>
+          </div>
+        )}
         {discount && (
           <span className="absolute left-2 top-2 rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">−{discount}%</span>
         )}

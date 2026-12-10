@@ -2,63 +2,129 @@ import Link from "next/link";
 import { getUser } from "@/lib/auth";
 import { listPublicCampaigns } from "@/lib/campaigns";
 import { getCbrRatesWithMarkup } from "@/lib/cbr";
+import { flattenTree } from "@/lib/category-tree";
 import { getActiveBanners, getCategories, getFavIds } from "@/lib/queries";
+import { getCampaignForecast } from "@/lib/shop-forecast";
+import { getShopSettings } from "@/lib/shop-settings";
 import { listShopProducts } from "@/lib/shop-catalog";
 import CampaignCard from "@/components/CampaignCard";
-import HeroBanner from "@/components/HeroBanner";
 import ShopProductCard from "@/components/ShopProductCard";
+import CategoryRibbon from "@/components/home/CategoryRibbon";
+import HomeHero from "@/components/home/HomeHero";
+import ProductRail from "@/components/home/ProductRail";
+import StopBlock from "@/components/home/StopBlock";
 
 export const dynamic = "force-dynamic";
 
 const steps = [
-  { n: "1", t: "Выберите товары", d: "Каталог как в магазине: категории, фильтры, цены уже с комиссией 10%." },
-  { n: "2", t: "Добавьте в корзину", d: "Общая корзина на весь магазин. Деньги сейчас не списываются." },
-  { n: "3", t: "Дождитесь стопа", d: "Стоп — при наборе 15 кг. Доставка до организатора — 35 дней после стопа." },
-  { n: "4", t: "Оплатите и получите", d: "После стопа пришлём реквизиты. Самовывоз, пункт выдачи, почта или ТК." },
+  { n: "1", t: "Выберите товары", d: "Каталог как в обычном магазине: категории, фильтры, поиск. Цена уже с комиссией организатора." },
+  { n: "2", t: "Добавьте в корзину", d: "Корзина общая на весь магазин. Деньги сейчас не списываются — оформление займёт минуту." },
+  { n: "3", t: "Дождитесь стопа", d: "Стоп — когда закупка наберёт нужный вес. Мы напишем, когда это произойдёт." },
+  { n: "4", t: "Оплатите и получите", d: "После стопа пришлём реквизиты. Самовывоз, пункт выдачи, почта или транспортная компания." },
 ];
 
-const list1ColStyle = {
-  display: "flex",
-  flexDirection: "column" as const,
-  gap: "0.75rem",
-};
+const faq = [
+  {
+    q: "Когда списывают деньги?",
+    a: "Только после стопа закупки — когда набран нужный вес. До этого вы ничего не платите: корзина и оформление бесплатны.",
+  },
+  {
+    q: "Почему цена ниже, чем в магазине?",
+    a: "Мы заказываем напрямую у поставщика и сразу большим объёмом. В цену уже входит комиссия организатора — она указана в карточке товара.",
+  },
+  {
+    q: "Сколько ждать заказ?",
+    a: "Ориентировочно 35 дней после стопа, если товар едет из-за рубежа. Точную дату сообщим, когда закупка закроется.",
+  },
+  {
+    q: "А если закупка не наберёт вес?",
+    a: "Тогда заказ не подтверждается и деньги не списываются. Мы продлеваем сбор или объединяем заказы с другими позициями.",
+  },
+];
 
 export default async function HomePage() {
   const user = await getUser();
   const now = new Date().toISOString();
-  const [banners, cats, open, favs, rates, shopProducts] = await Promise.all([
+
+  const [shop, banners, cats, open, favs, rates, hits, discounted, fresh] = await Promise.all([
+    getShopSettings(),
     getActiveBanners(),
     getCategories(),
     listPublicCampaigns({ status: "open", sort: "new", limit: 3 }),
-    getFavIds(user?.id),
+    user ? getFavIds(user.id) : Promise.resolve(new Set<number>()),
     getCbrRatesWithMarkup(),
-    listShopProducts({ sort: "popular", limit: 8 }),
+    listShopProducts({ sort: "popular", limit: 12 }),
+    listShopProducts({ hasDiscount: "1", sort: "discount", limit: 10 }),
+    listShopProducts({ sort: "new", limit: 10 }),
   ]);
-  const card = (v: (typeof open)[number]) => <CampaignCard key={v.c.id} v={v} serverNow={now} isFav={favs.has(v.c.id)} loggedIn={!!user} />;
+
+  const main = open[0];
+  const forecast = main ? await getCampaignForecast(main.c.id) : null;
+  const roots = flattenTree(cats)
+    .filter((c) => c.depth === 0)
+    .slice(0, 14);
 
   return (
     <>
-      <div className="container-x flex justify-end pt-2 pb-1">
-        <span className="text-[11px] text-muted">
-          Курс ЦБ +3%: 1 ¥ = {rates.cny.toFixed(2)} ₽ · 1 $ = {rates.usd.toFixed(2)} ₽
-        </span>
-      </div>
+      <HomeHero banner={banners[0] ?? null} commissionPercent={shop.commissionPercent} minKg={shop.minWeightKg} deliveryDays={shop.deliveryDays} />
 
-      {banners[0] && <HeroBanner banner={banners[0]} />}
+      <CategoryRibbon
+        title="Категории"
+        subtitle="Выберите раздел — внутри подкатегории и фильтры по цене и бренду"
+        href="/catalog"
+        items={roots.map((c) => ({ id: c.id, slug: c.slug, name: c.name, image: c.image }))}
+      />
 
-      <section className="container-x mt-12">
-        <div className="mb-6 flex items-end justify-between">
-          <div>
-            <h2 className="text-3xl">Товары</h2>
-            <p className="mt-1 text-sm text-muted">Цена уже включает комиссию организатора 10%</p>
+      {main && forecast ? (
+        <>
+          <StopBlock
+            slug={main.c.slug}
+            title={main.displayTitle}
+            collectedGrams={forecast.forecast.collectedGrams}
+            targetGrams={forecast.forecast.targetGrams}
+            hasForecast={forecast.forecast.hasForecast}
+            stopDate={forecast.forecast.stopDate}
+            deliveryDate={forecast.forecast.deliveryDate}
+            reached={forecast.forecast.reached}
+            velocityPerDay={forecast.forecast.velocityPerDay}
+            itemsCount={main.items.count}
+            deliveryDays={forecast.deliveryDays}
+          />
+          {open.length > 1 && (
+            <section className="container-x mt-6">
+              <div className="grid gap-4 md:grid-cols-2">
+                {open.slice(1).map((v) => (
+                  <CampaignCard key={v.c.id} v={v} serverNow={now} isFav={favs.has(v.c.id)} loggedIn={!!user} />
+                ))}
+              </div>
+            </section>
+          )}
+        </>
+      ) : (
+        <section className="container-x mt-12">
+          <div className="card p-8 text-center">
+            <h2 className="text-2xl">Скоро новая закупка</h2>
+            <p className="mt-2 text-sm text-muted">Сейчас открытого сбора нет — товары из каталога можно добавить в корзину, мы сообщим о старте.</p>
+            <Link href="/catalog" className="btn btn-primary mt-5">
+              Открыть каталог
+            </Link>
           </div>
-          <Link href="/catalog" className="text-sm font-semibold text-olive hover:underline">
+        </section>
+      )}
+
+      <section className="container-x mt-14">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-3xl">Хиты продаж</h2>
+            <p className="mt-1 text-sm text-muted">Самые популярные товары магазина. Цена уже включает комиссию организатора {shop.commissionPercent}%</p>
+          </div>
+          <Link href="/catalog?sort=popular" className="text-sm font-semibold text-olive hover:underline">
             Весь каталог →
           </Link>
         </div>
-        {shopProducts.length ? (
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
-            {shopProducts.map((p) => (
+        {hits.length ? (
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
+            {hits.map((p) => (
               <ShopProductCard key={p.id} p={p} />
             ))}
           </div>
@@ -67,41 +133,21 @@ export default async function HomePage() {
         )}
       </section>
 
-      <section className="container-x mt-16">
-        <div className="mb-6 flex items-end justify-between">
-          <h2 className="text-3xl">Сейчас собираем</h2>
-          <Link href="/campaigns" className="text-sm font-semibold text-olive hover:underline">
-            Все закупки →
-          </Link>
-        </div>
-        {open.length ? (
-          <div style={list1ColStyle}>{open.map(card)}</div>
-        ) : (
-          <p className="card p-8 text-center text-muted">Сейчас нет открытых закупок. Загляните позже — мы готовим новые.</p>
-        )}
-      </section>
+      <ProductRail
+        title="Со скидкой"
+        subtitle="Цена ниже розничной — разница уже посчитана за вас"
+        href="/catalog?hasDiscount=1&sort=discount"
+        products={discounted}
+      />
 
-      <section className="container-x mt-16">
-        <h2 className="mb-6 text-3xl">Категории</h2>
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
-          {cats.map((c) => (
-            <Link key={c.id} href={`/catalog?category=${c.slug}`} className="group relative block aspect-[4/5] overflow-hidden rounded-2xl bg-beige">
-              {c.image && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={c.image} alt="" loading="lazy" className="h-full w-full object-cover transition duration-500 group-hover:scale-105" />
-              )}
-              <div className="absolute inset-0 bg-gradient-to-t from-ink/60 to-transparent" />
-              <div className="absolute bottom-0 p-4 text-white">
-                <h3 className="text-lg leading-tight">{c.name}</h3>
-              </div>
-            </Link>
-          ))}
-        </div>
-      </section>
+      <ProductRail title="Новинки" subtitle="Только что появились в каталоге" href="/catalog?sort=new" products={fresh} />
 
-      <section className="mt-20 bg-beige/50 py-14">
+      <section className="mt-16 bg-beige/50 py-14">
         <div className="container-x">
           <h2 className="text-3xl">Как это работает</h2>
+          <p className="mt-2 max-w-2xl text-sm text-muted">
+            Никаких предоплат и подписок: вы просто выбираете товары, а мы собираем заказ на всех и отправляем поставщику.
+          </p>
           <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {steps.map((s) => (
               <div key={s.n}>
@@ -111,23 +157,49 @@ export default async function HomePage() {
               </div>
             ))}
           </div>
-          <Link href="/how-it-works" className="btn btn-outline mt-8">
-            Подробнее
-          </Link>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <Link href="/catalog" className="btn btn-primary">
+              Начать покупки
+            </Link>
+            <Link href="/how-it-works" className="btn btn-outline">
+              Подробнее
+            </Link>
+          </div>
         </div>
       </section>
 
-      <section className="container-x mt-16 grid gap-6 md:grid-cols-3">
-        {[
-          { t: "Доставка", d: "Самовывоз, пункты выдачи, Почта России и транспортные компании.", h: "/delivery" },
-          { t: "Оплата", d: "Платим только после стопа по весу. Если стоп не набран — деньги не списываются.", h: "/payment" },
-          { t: "Надёжность", d: "Работаем с проверенными поставщиками и сообщаем о каждом этапе заказа.", h: "/faq" },
-        ].map((b) => (
-          <Link key={b.t} href={b.h} className="card p-6 transition hover:border-olive">
-            <h3 className="text-xl">{b.t}</h3>
-            <p className="mt-2 text-sm text-muted">{b.d}</p>
-          </Link>
-        ))}
+      <section className="container-x mt-14 grid gap-8 lg:grid-cols-[1fr_1.1fr]">
+        <div>
+          <h2 className="text-3xl">Частые вопросы</h2>
+          <p className="mt-2 text-sm text-muted">Коротко о деньгах, сроках и доставке.</p>
+          <div className="mt-6 grid gap-3">
+            {[
+              { t: "Доставка", d: "Самовывоз, пункты выдачи, Почта России и транспортные компании.", h: "/delivery" },
+              { t: "Оплата", d: "Только после стопа по весу. Если стоп не набран — деньги не списываются.", h: "/payment" },
+              { t: "Надёжность", d: "Проверенные поставщики и статус на каждом этапе заказа.", h: "/faq" },
+            ].map((b) => (
+              <Link key={b.t} href={b.h} className="card flex items-center justify-between gap-3 p-4 transition hover:border-olive">
+                <div>
+                  <h3 className="text-base font-semibold">{b.t}</h3>
+                  <p className="mt-0.5 text-sm text-muted">{b.d}</p>
+                </div>
+                <span className="text-olive">→</span>
+              </Link>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          {faq.map((f) => (
+            <details key={f.q} className="card p-4">
+              <summary className="cursor-pointer text-sm font-semibold">{f.q}</summary>
+              <p className="mt-2 text-sm text-muted">{f.a}</p>
+            </details>
+          ))}
+          <p className="pt-2 text-right text-[11px] text-muted">
+            Курс ЦБ +3%: 1 ¥ = {rates.cny.toFixed(2)} ₽ · 1 $ = {rates.usd.toFixed(2)} ₽
+          </p>
+        </div>
       </section>
     </>
   );
