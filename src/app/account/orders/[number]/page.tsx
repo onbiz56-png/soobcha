@@ -7,7 +7,7 @@ import { cancelOrderAction, reportPaymentAction } from "@/app/actions/user";
 import { requireUser } from "@/lib/auth";
 import { getOrderLines } from "@/lib/catalog";
 import { DEFAULT_PAYMENT_TEXT, DELIVERY_METHODS, ORDER_STATUSES, type OrderStatus } from "@/lib/constants";
-import { formatDate, formatMoney } from "@/lib/format";
+import { formatDate, formatMoney, formatWeight } from "@/lib/format";
 import OrderTimeline from "@/components/OrderTimeline";
 
 export const dynamic = "force-dynamic";
@@ -93,6 +93,8 @@ export default async function OrderPage({
         )}
         <dl className="mt-3 divide-y divide-line border-t border-line text-sm">
           <Row k="Всего единиц" v={`${o.quantity} шт.`} />
+          {o.commission ? <Row k="В том числе комиссия организатора" v={formatMoney(o.commission)} /> : null}
+          {o.weightGrams ? <Row k="Вес заказа" v={formatWeight(o.weightGrams)} /> : null}
           <Row k="Итого" v={formatMoney(o.total)} bold />
           <Row k="Получение" v={DELIVERY_METHODS[o.deliveryMethod as keyof typeof DELIVERY_METHODS] ?? o.deliveryMethod} />
           {o.deliveryAddress && <Row k="Адрес" v={o.deliveryAddress} />}
