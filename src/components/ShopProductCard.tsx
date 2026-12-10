@@ -10,21 +10,21 @@ export default function ShopProductCard({ p }: { p: ShopProduct }) {
   const firstVariant = p.variants?.[0] ?? "";
 
   return (
-    <article className="card group relative flex min-w-0 flex-col overflow-hidden transition hover:border-olive">
-      <Link href={`/product/${p.id}`} className="relative block aspect-square overflow-hidden bg-beige">
+    <article className="card card-hover group relative flex min-w-0 flex-col overflow-hidden">
+      <Link href={`/product/${p.id}`} className="relative block aspect-square overflow-hidden bg-beige/70">
         {cover ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={cover} alt={p.title} loading="lazy" className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
         ) : (
-          <div className="grid h-full w-full place-items-center bg-gradient-to-br from-beige to-milk">
-            <span className="serif text-3xl text-olive/40">{p.title.slice(0, 1)}</span>
+          <div className="grid h-full w-full place-items-center bg-gradient-to-br from-[#EAF2FF] via-[#F3ECFF] to-[#FFEFEA]">
+            <span className="serif gradient-text text-3xl">{p.title.slice(0, 1)}</span>
           </div>
         )}
         {discount && (
-          <span className="absolute left-2 top-2 rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">−{discount}%</span>
+          <span className="absolute left-2 top-2 rounded-full bg-gradient-to-r from-[#FF5E3A] to-[#AF52DE] px-2 py-0.5 text-[11px] font-bold text-white shadow-[0_6px_16px_rgba(255,94,58,0.3)]">−{discount}%</span>
         )}
         {p.images.length > 1 && (
-          <span className="absolute bottom-2 right-2 rounded-full bg-white/90 px-2 py-0.5 text-[11px] font-medium">{p.images.length} фото</span>
+          <span className="badge absolute bottom-2 right-2 text-[11px]">{p.images.length} фото</span>
         )}
       </Link>
       <div className="flex flex-1 flex-col p-3">

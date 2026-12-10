@@ -29,15 +29,15 @@ export default function CategoryRibbon({ title, subtitle, href, items }: Props) 
             href={`/catalog?category=${c.slug ?? ""}`}
             className="group w-[104px] shrink-0 snap-start text-center sm:w-[124px]"
           >
-            <div className="relative aspect-square overflow-hidden rounded-2xl border border-line bg-beige">
+            <div className="relative aspect-square overflow-hidden rounded-[20px] border border-white/70 bg-beige/70 ring-glass glow-soft transition duration-300">
               {c.image ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={c.image} alt="" loading="lazy" className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
+                <img src={c.image} alt="" loading="lazy" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
               ) : (
-                <div className="grid h-full w-full place-items-center text-2xl font-bold text-olive/50">{c.name.slice(0, 1)}</div>
+                <div className="grid h-full w-full place-items-center bg-gradient-to-br from-[#EAF2FF] via-[#F3ECFF] to-[#FFEFEA]"><span className="serif gradient-text text-2xl">{c.name.slice(0, 1)}</span></div>
               )}
             </div>
-            <p className="mt-2 line-clamp-2 text-xs font-medium leading-snug group-hover:text-olive">{c.name}</p>
+            <p className="mt-2 line-clamp-2 text-xs font-semibold leading-snug transition group-hover:text-olive">{c.name}</p>
           </Link>
         ))}
       </div>

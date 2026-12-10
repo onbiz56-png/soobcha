@@ -15,7 +15,7 @@ type Props = {
   deliveryDays: number;
 };
 
-const statBox = "rounded-2xl border border-line bg-milk px-4 py-3";
+const statBox = "rounded-2xl border border-white/70 bg-white/55 px-4 py-3 backdrop-blur-md";
 
 /** Блок «В процессе»: прогресс по весу, остаток до стопа и прогноз доставки */
 export default function StopBlock({
@@ -64,11 +64,8 @@ export default function StopBlock({
                 <span className="font-semibold">{formatWeight(collectedGrams)}</span>
                 <span className="text-muted">из {formatWeight(target)}</span>
               </div>
-              <div className="mt-2 h-3 w-full overflow-hidden rounded-full bg-beige" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-                <div
-                  className={`h-full rounded-full transition-all ${reached ? "bg-olive-dark" : "bg-olive"}`}
-                  style={{ width: `${Math.max(percent, 3)}%` }}
-                />
+              <div className="mt-2 h-3 w-full overflow-hidden rounded-full bg-white/60 shadow-[inset_0_1px_3px_rgba(29,29,31,0.08)]" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+                <div className="gradient-progress h-full rounded-full transition-all" style={{ width: `${Math.max(percent, 3)}%` }} />
               </div>
               <p className="mt-2 text-sm text-muted">
                 {reached ? "Цель по весу набрана — готовим отправку поставщику." : `Осталось ${formatWeight(left)} до стопа.`}
@@ -85,8 +82,8 @@ export default function StopBlock({
             </div>
           </div>
 
-          <div className="border-t border-line bg-beige/30 p-5 md:border-l md:border-t-0 md:p-7">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Прогноз</p>
+          <div className="border-t border-white/60 bg-white/30 p-5 backdrop-blur-md md:border-l md:border-t-0 md:p-7">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Прогноз</p>
             <div className="mt-3 space-y-2.5">
               <div className={statBox}>
                 <p className="text-[11px] uppercase tracking-wide text-muted">Стоп</p>

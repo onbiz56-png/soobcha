@@ -22,12 +22,17 @@ export default function BottomNav() {
         ? path === "/account" || path.startsWith("/account/profile") || path.startsWith("/account/addresses") || path.startsWith("/account/support")
         : path.startsWith(href);
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-white md:hidden" aria-label="Основное меню">
-      <ul className="grid grid-cols-6">
+    <nav className="fixed inset-x-3 bottom-3 z-40 md:hidden" aria-label="Основное меню">
+      <ul className="glass grid grid-cols-6 gap-0.5 rounded-full px-1.5 py-1.5">
         {items.map((i) => (
           <li key={i.href}>
-            <Link href={i.href} className={`flex h-[60px] flex-col items-center justify-center gap-1 text-[11px] font-medium ${active(i.href) ? "text-olive" : "text-muted"}`}>
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
+            <Link
+              href={i.href}
+              className={`flex h-[54px] flex-col items-center justify-center gap-0.5 rounded-full text-[10px] font-semibold transition ${
+                active(i.href) ? "gradient-cta text-white shadow-[0_8px_20px_rgba(0,122,255,0.28)]" : "text-muted hover:text-ink"
+              }`}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
                 <path d={i.d} />
               </svg>
               {i.label}

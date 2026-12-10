@@ -4,8 +4,11 @@ import CartBadge from "./CartBadge";
 
 export function Logo() {
   return (
-    <Link href="/" className="serif flex items-center gap-2 text-2xl text-ink">
-      <span className="grid h-8 w-8 place-items-center rounded-full bg-olive text-base text-white">С</span>
+    <Link href="/" className="serif flex items-center gap-2 text-xl text-ink md:text-2xl">
+      <span className="relative grid h-9 w-9 place-items-center rounded-2xl bg-gradient-to-br from-[#007AFF] via-[#7A6BEA] to-[#AF52DE] text-base text-white shadow-[0_8px_20px_rgba(0,122,255,0.3)]">
+        <span className="absolute inset-[1px] rounded-[14px] border border-white/40" />
+        С
+      </span>
       Сообща
     </Link>
   );
@@ -16,8 +19,8 @@ const icon = "h-5 w-5";
 export default function Header({ user, unread }: { user: User | null; unread: number }) {
   const staff = user && (user.role === "admin" || user.role === "organizer");
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-milk/95 backdrop-blur">
-      <div className="container-x flex h-16 items-center gap-4 md:gap-8">
+    <header className="sticky top-0 z-30 px-3 pt-3">
+      <div className="container-x glass flex h-14 items-center gap-4 rounded-full px-3 md:mx-auto md:h-16 md:gap-8 md:px-5">
         <Logo />
         <nav className="hidden items-center gap-6 text-sm font-medium md:flex">
           <Link href="/catalog" className="hover:text-olive">
@@ -34,7 +37,7 @@ export default function Header({ user, unread }: { user: User | null; unread: nu
           </Link>
         </nav>
         <form action="/catalog" className="ml-auto hidden max-w-xs flex-1 md:block">
-          <input name="q" type="search" placeholder="Поиск товаров" aria-label="Поиск" className="input !min-h-10 !rounded-full !py-1.5 text-sm" />
+          <input name="q" type="search" placeholder="Поиск товаров" aria-label="Поиск" className="input !min-h-10 !rounded-full !border-white/80 !py-1.5 text-sm" />
         </form>
         <div className="ml-auto flex items-center gap-1 md:ml-0">
           {staff && (
@@ -43,12 +46,12 @@ export default function Header({ user, unread }: { user: User | null; unread: nu
             </Link>
           )}
           <CartBadge />
-          <Link href="/favorites" aria-label="Избранное" className="hidden h-10 w-10 place-items-center rounded-full hover:bg-beige md:grid">
+          <Link href="/favorites" aria-label="Избранное" className="hidden h-10 w-10 place-items-center rounded-full transition hover:bg-white/70 md:grid">
             <svg className={icon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
               <path d="M12 21s-7.500-4.600-9.500-9.200C1 8.300 3 5 6.300 5c2 0 3.600 1.100 5.700 3.300C14.100 6.100 15.700 5 17.700 5 21 5 23 8.300 21.500 11.800 19.500 16.400 12 21 12 21z" />
             </svg>
           </Link>
-          <Link href="/account/orders" aria-label="Мои заказы" className="hidden h-10 w-10 place-items-center rounded-full hover:bg-beige md:grid">
+          <Link href="/account/orders" aria-label="Мои заказы" className="hidden h-10 w-10 place-items-center rounded-full transition hover:bg-white/70 md:grid">
             <svg className={icon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
               <path d="M5 7h14l-1 12H6L5 7z" />
               <path d="M9 7a3 3 0 016 0" />
@@ -70,7 +73,7 @@ export default function Header({ user, unread }: { user: User | null; unread: nu
           )}
         </div>
       </div>
-      <form action="/catalog" className="container-x pb-3 md:hidden">
+      <form action="/catalog" className="container-x mt-2 md:hidden">
         <input name="q" type="search" placeholder="Поиск товаров" aria-label="Поиск" className="input !min-h-10 !rounded-full text-sm" />
       </form>
     </header>

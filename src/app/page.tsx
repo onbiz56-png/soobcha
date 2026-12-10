@@ -102,7 +102,7 @@ export default async function HomePage() {
         </>
       ) : (
         <section className="container-x mt-12">
-          <div className="card p-8 text-center">
+          <div className="card p-8 text-center md:p-12">
             <h2 className="text-2xl">Скоро новая закупка</h2>
             <p className="mt-2 text-sm text-muted">Сейчас открытого сбора нет — товары из каталога можно добавить в корзину, мы сообщим о старте.</p>
             <Link href="/catalog" className="btn btn-primary mt-5">
@@ -142,8 +142,8 @@ export default async function HomePage() {
 
       <ProductRail title="Новинки" subtitle="Только что появились в каталоге" href="/catalog?sort=new" products={fresh} />
 
-      <section className="mt-16 bg-beige/50 py-14">
-        <div className="container-x">
+      <section className="container-x mt-14">
+        <div className="card !rounded-[32px] p-6 md:p-12">
           <h2 className="text-3xl">Как это работает</h2>
           <p className="mt-2 max-w-2xl text-sm text-muted">
             Никаких предоплат и подписок: выбираете товары, мы собираем заказ на всех и отправляем поставщику. Платите в 2 этапа — товар после стопа, доставку по счёту.
@@ -151,7 +151,7 @@ export default async function HomePage() {
           <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {steps.map((s) => (
               <div key={s.n}>
-                <span className="serif grid h-10 w-10 place-items-center rounded-full border border-olive text-olive">{s.n}</span>
+                <span className="gradient-cta grid h-10 w-10 place-items-center rounded-2xl text-sm font-bold text-white shadow-[0_8px_20px_rgba(0,122,255,0.24)]">{s.n}</span>
                 <h3 className="mt-4 text-lg">{s.t}</h3>
                 <p className="mt-1 text-sm text-muted">{s.d}</p>
               </div>
@@ -178,7 +178,7 @@ export default async function HomePage() {
               { t: "Оплата в 2 этапа", d: "Сначала за товар после стопа, затем за доставку по счёту — в течение 7 дней.", h: "/payment" },
               { t: "Надёжность", d: "Проверенные поставщики и статус на каждом этапе заказа.", h: "/faq" },
             ].map((b) => (
-              <Link key={b.t} href={b.h} className="card flex items-center justify-between gap-3 p-4 transition hover:border-olive">
+              <Link key={b.t} href={b.h} className="card card-hover flex items-center justify-between gap-3 p-4">
                 <div>
                   <h3 className="text-base font-semibold">{b.t}</h3>
                   <p className="mt-0.5 text-sm text-muted">{b.d}</p>
@@ -191,7 +191,7 @@ export default async function HomePage() {
 
         <div className="space-y-2">
           {faq.map((f) => (
-            <details key={f.q} className="card p-4">
+            <details key={f.q} className="card p-4 transition hover:border-white">
               <summary className="cursor-pointer text-sm font-semibold">{f.q}</summary>
               <p className="mt-2 text-sm text-muted">{f.a}</p>
             </details>
