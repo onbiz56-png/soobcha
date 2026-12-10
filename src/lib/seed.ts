@@ -19,6 +19,11 @@ async function ensureSchema() {
     sql`create index if not exists brand_categories_brand_idx on brand_categories (brand_id)`,
     sql`alter table campaigns add column if not exists brand_id integer references brands(id) on delete set null`,
     sql`alter table campaigns add column if not exists brand_category_id integer references brand_categories(id) on delete set null`,
+    sql`alter table products add column if not exists weight_grams integer not null default 0`,
+    sql`alter table campaign_items add column if not exists weight_grams integer not null default 0`,
+    sql`alter table order_items add column if not exists weight_grams integer not null default 0`,
+    sql`alter table orders add column if not exists weight_grams integer not null default 0`,
+    sql`alter table orders add column if not exists commission integer not null default 0`,
   ];
   for (const st of stmts) await db.execute(st);
 }

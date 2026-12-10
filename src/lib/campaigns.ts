@@ -12,14 +12,15 @@ import {
 } from "./constants";
 import { formatCampaignTitle, getDefaultCampaignTerms, getItemSummaries, resolveCampaignTerms, type ItemSummary } from "./catalog";
 import { descendantIds } from "./category-tree";
-import { formatMoney, formatNumber, plural } from "./format";
+import { formatMoney, formatNumber, formatWeight, plural } from "./format";
 import { audit, notifyMany, notifyUser, notifyAdmins } from "./notify";
 import { canRequestPayments, nextCollectionStatus, progressValue, type Stats } from "./order-money";
+import { commissionBreakdown, getShopSettings } from "./shop-settings";
 
 export { progressValue } from "./order-money";
 export type { Stats } from "./order-money";
 
-const EMPTY: Stats = { amount: 0, orders: 0, units: 0 };
+const EMPTY: Stats = { amount: 0, orders: 0, units: 0, weight: 0 };
 
 export async function getStats(ids: number[]) {
   const map = new Map<number, Stats>();
@@ -30,16 +31,28 @@ export async function getStats(ids: number[]) {
       amount: sql<number>`coalesce(sum(${orders.total}),0)::int`,
       count: sql<number>`count(*)::int`,
       units: sql<number>`coalesce(sum(${orders.quantity}),0)::int`,
+      weight: sql<number>`coalesce(sum(${orders.weightGrams}),0)::int`,
     })
     .from(orders)
     .where(and(inArray(orders.campaignId, ids), notInArray(orders.status, [...EXCLUDED_ORDER_STATUSES])))
     .groupBy(orders.campaignId);
-  for (const r of rows) map.set(r.id, { amount: r.amount, orders: r.count, units: r.units });
+  for (const r of rows) map.set(r.id, { amount: r.amount, orders: r.count, units: r.units, weight: r.weight ?? 0 });
   return map;
+}
+
+/** Вес, собранный за последние N дней (для прогноза стопа, вариант 3) */
+export async function getRecentWeight(campaignId: number, days = 7) {
+  const since = new Date(Date.now() - days * 86400000);
+  const [r] = await db
+    .select({ w: sql<number>`coalesce(sum(${orders.weightGrams}),0)::int` })
+    .from(orders)
+    .where(and(eq(orders.campaignId, campaignId), notInArray(orders.status, [...EXCLUDED_ORDER_STATUSES]), sql`${orders.createdAt} >= ${since}`));
+  return r?.w ?? 0;
 }
 
 export function formatGoalValue(goalType: string, v: number) {
   if (goalType === "amount") return formatMoney(v);
+  if (goalType === "weight") return formatWeight(v);
   if (goalType === "orders") return `${formatNumber(v)}`;
   return `${formatNumber(v)}`;
 }
@@ -85,6 +98,9 @@ export function describeCampaign(
   } else if (c.goalType === "orders") {
     progressText = `Набрано ${formatNumber(value)} из ${formatNumber(c.goalTarget)} ${plural(c.goalTarget, "заказа", "заказов", "заказов")}`;
     remainingText = remaining > 0 ? `Ещё ${remaining} ${plural(remaining, "заказ", "заказа", "заказов")} до цели` : "Цель набрана";
+  } else if (c.goalType === "weight") {
+    progressText = `Собрано ${formatWeight(value)} из ${formatWeight(c.goalTarget)}`;
+    remainingText = remaining > 0 ? `Ещё ${formatWeight(remaining)} до стопа` : "Стоп собран";
   } else {
     progressText = `Набрано ${formatNumber(value)} из ${formatNumber(c.goalTarget)} ${plural(c.goalTarget, "единицы", "единиц", "единиц")}`;
     remainingText = remaining > 0 ? `Ещё ${remaining} ${plural(remaining, "единица", "единицы", "единиц")} до цели` : "Цель набрана";
@@ -287,10 +303,11 @@ export async function checkGoal(campaignId: number, actorId: number | null = nul
         amount: sql<number>`coalesce(sum(${orders.total}),0)::int`,
         count: sql<number>`count(*)::int`,
         units: sql<number>`coalesce(sum(${orders.quantity}),0)::int`,
+        weight: sql<number>`coalesce(sum(${orders.weightGrams}),0)::int`,
       })
       .from(orders)
       .where(and(eq(orders.campaignId, campaignId), notInArray(orders.status, [...EXCLUDED_ORDER_STATUSES])));
-    const stats: Stats = { amount: statRows[0].amount, orders: statRows[0].count, units: statRows[0].units };
+    const stats: Stats = { amount: statRows[0].amount, orders: statRows[0].count, units: statRows[0].units, weight: statRows[0].weight ?? 0 };
     const to = nextCollectionStatus(c.status as CampaignStatus, progressValue(c, stats) >= c.goalTarget);
     if (to === c.status) return null;
 
@@ -360,10 +377,11 @@ export async function joinCampaign(input: JoinInput): Promise<{ error: string } 
         amount: sql<number>`coalesce(sum(${orders.total}),0)::int`,
         count: sql<number>`count(*)::int`,
         units: sql<number>`coalesce(sum(${orders.quantity}),0)::int`,
+        weight: sql<number>`coalesce(sum(${orders.weightGrams}),0)::int`,
       })
       .from(orders)
       .where(and(eq(orders.campaignId, c.id), notInArray(orders.status, [...EXCLUDED_ORDER_STATUSES])));
-    const stats: Stats = { amount: statRows[0].amount, orders: statRows[0].count, units: statRows[0].units };
+    const stats: Stats = { amount: statRows[0].amount, orders: statRows[0].count, units: statRows[0].units, weight: statRows[0].weight ?? 0 };
     const view = describeCampaign(c, null, stats, now);
     if (!view.canJoin) return { error: "Сбор по этой закупке завершён или не открыт" };
 
@@ -376,7 +394,7 @@ export async function joinCampaign(input: JoinInput): Promise<{ error: string } 
       .from(campaignItems)
       .where(and(eq(campaignItems.campaignId, c.id), eq(campaignItems.isActive, true)));
     const byId = new Map(catalog.map((i) => [i.id, i]));
-    const rows: { itemId: number; title: string; variant: string; quantity: number; unitPrice: number; total: number }[] = [];
+    const rows: { itemId: number; title: string; variant: string; quantity: number; unitPrice: number; total: number; weightGrams: number }[] = [];
     const seen = new Set<string>();
 
     for (const l of input.lines) {
@@ -404,14 +422,18 @@ export async function joinCampaign(input: JoinInput): Promise<{ error: string } 
       const key = `${item.id}|${variant}`;
       if (seen.has(key)) return { error: "Повторяющаяся позиция в заказе" };
       seen.add(key);
-      rows.push({ itemId: item.id, title: item.title, variant, quantity: l.quantity, unitPrice, total: unitPrice * l.quantity });
+      rows.push({ itemId: item.id, title: item.title, variant, quantity: l.quantity, unitPrice, total: unitPrice * l.quantity, weightGrams: (item.weightGrams ?? 0) * l.quantity });
     }
 
     const total = rows.reduce((sum, r) => sum + r.total, 0);
     const units = rows.reduce((sum, r) => sum + r.quantity, 0);
+    const weightGrams = rows.reduce((sum, r) => sum + r.weightGrams, 0);
     if (units > 999) return { error: "Слишком большой заказ. Разбейте его на несколько." };
-    const add = c.goalType === "orders" ? 1 : c.goalType === "units" ? units : total;
+    const add = c.goalType === "orders" ? 1 : c.goalType === "units" ? units : c.goalType === "weight" ? weightGrams : total;
     if (c.maxTarget != null && view.value + add > c.maxTarget) return { error: "Превышен максимальный объём закупки. Уменьшите количество." };
+
+    const shop = await getShopSettings();
+    const commission = commissionBreakdown(total, shop.commissionPercent).commission;
 
     const number = `ЗК-${randomInt(100000, 999999)}`;
     const [order] = await tx
@@ -424,6 +446,8 @@ export async function joinCampaign(input: JoinInput): Promise<{ error: string } 
         quantity: units,
         unitPrice: Math.round(total / units),
         total,
+        commission,
+        weightGrams,
         status: "joined",
         deliveryMethod: input.deliveryMethod,
         deliveryAddress: input.deliveryAddress,
@@ -546,10 +570,11 @@ export async function setOrderStatus(
           amount: sql<number>`coalesce(sum(${orders.total}),0)::int`,
           count: sql<number>`count(*)::int`,
           units: sql<number>`coalesce(sum(${orders.quantity}),0)::int`,
+          weight: sql<number>`coalesce(sum(${orders.weightGrams}),0)::int`,
         })
         .from(orders)
         .where(and(eq(orders.campaignId, c.id), notInArray(orders.status, [...EXCLUDED_ORDER_STATUSES])));
-      const stats: Stats = { amount: statRows[0].amount, orders: statRows[0].count, units: statRows[0].units };
+      const stats: Stats = { amount: statRows[0].amount, orders: statRows[0].count, units: statRows[0].units, weight: statRows[0].weight ?? 0 };
       const to = nextCollectionStatus(c.status as CampaignStatus, progressValue(c, stats) >= c.goalTarget);
       if (to !== c.status) {
         const updated = await tx

@@ -7,7 +7,9 @@ import { getBrandContext } from "@/lib/brands";
 import { getCampaignItems, getCampaignSections, getDefaultCampaignTerms, resolveCampaignTerms } from "@/lib/catalog";
 import { pathTo } from "@/lib/category-tree";
 import { CAMPAIGN_STATUSES, DELIVERY_METHODS, type CampaignStatus } from "@/lib/constants";
-import { formatDate, priceFrom } from "@/lib/format";
+import { formatDate, formatShortDate, formatWeight, priceFrom } from "@/lib/format";
+import { getCampaignForecast } from "@/lib/shop-forecast";
+import { getShopSettings } from "@/lib/shop-settings";
 import { getCategories, getFavIds } from "@/lib/queries";
 import { serializeJsonLd } from "@/lib/json-ld";
 import CampaignCatalog from "@/components/CampaignCatalog";
@@ -35,13 +37,15 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
   const canPreviewDraft = user?.role === "admin" || (user?.role === "organizer" && v?.c.organizerId === user.id);
   if (!v || (v.c.status === "draft" && !canPreviewDraft)) notFound();
   const { c } = v;
-  const [favs, items, sections, allCats, brandCtx, defaultTerms] = await Promise.all([
+  const [favs, items, sections, allCats, brandCtx, defaultTerms, shop, fc] = await Promise.all([
     getFavIds(user?.id),
     getCampaignItems(c.id),
     getCampaignSections(c.id),
     getCategories(),
     getBrandContext(c.brandId, c.brandCategoryId),
     getDefaultCampaignTerms(),
+    getShopSettings(),
+    getCampaignForecast(c.id),
   ]);
 
   // П. 3: Итоговые условия (индивидуальные или общие из настроек)
@@ -112,7 +116,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
                 <span className="text-3xl font-semibold">{priceFrom(v.items.min, v.items.max)}</span>
                 {v.items.count > 1 && <a href="#catalog" className="text-sm text-olive hover:underline">{v.items.count} товаров в каталоге ↓</a>}
               </div>
-              <p className="mt-1 text-xs text-muted">Цены совместной закупки зафиксированы и не изменятся после оформления участия.</p>
+              <p className="mt-1 text-xs text-muted">Цены уже включают комиссию организатора {shop.commissionPercent}% и зафиксированы после оформления.</p>
             </>
           )}
 
@@ -139,12 +143,29 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
               </span>
             </div>
             <p className="text-xs text-muted">Окончание сбора: {formatDate(c.endsAt, true)} (МСК)</p>
+            {fc?.forecast && (
+              <div className="border-t border-line pt-3 text-sm">
+                {fc.forecast.reached ? (
+                  <p><span className="text-muted">Стоп собран! </span><span className="font-medium">Ориентировочная доставка до организатора: {fc.forecast.deliveryDate ? formatShortDate(fc.forecast.deliveryDate) : `${shop.deliveryDays} дней`}</span></p>
+                ) : fc.forecast.hasForecast && fc.forecast.stopDate && fc.forecast.deliveryDate ? (
+                  <>
+                    <p><span className="text-muted">Стоп ориентировочно: </span><span className="font-medium">{formatShortDate(fc.forecast.stopDate)} (при текущей скорости, собрано {formatWeight(fc.forecast.collectedGrams)} из {formatWeight(fc.forecast.targetGrams)})</span></p>
+                    <p className="mt-1 text-xs text-muted">Ориентировочная доставка до организатора: {formatShortDate(fc.forecast.deliveryDate)} (стоп + {shop.deliveryDays} дней)</p>
+                  </>
+                ) : (
+                  <>
+                    <p><span className="text-muted">Стоп — при наборе </span><span className="font-medium">{formatWeight(fc.forecast.targetGrams)}</span></p>
+                    <p className="mt-1 text-xs text-muted">Ориентировочная доставка до организатора: {shop.deliveryDays} дней после стопа</p>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="mt-5 flex gap-3">
             {v.canJoin ? (
-              <Link href={`/checkout/${c.slug}`} className="btn btn-primary flex-1">
-                {v.goalReached ? "Цель набрана — присоединиться" : "Участвовать"}
+              <Link href="/checkout" className="btn btn-primary flex-1">
+                {v.goalReached ? "Стоп собран — присоединиться" : "Перейти в корзину"}
               </Link>
             ) : scheduled ? (
               <span className="btn btn-outline btn-disabled flex-1">Сбор ещё не начался</span>
@@ -156,7 +177,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
           {ended && (
             <p className="mt-3 text-sm text-muted">
               Хотите участвовать в следующей закупке?{" "}
-              <Link href="/catalog?status=open" className="font-semibold text-olive hover:underline">Посмотреть открытые закупки</Link>
+              <Link href="/campaigns" className="font-semibold text-olive hover:underline">Посмотреть открытые закупки</Link>
             </p>
           )}
           {isStaff(user) && (
@@ -165,7 +186,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
         </div>
       </div>
 
-      <CampaignCatalog slug={c.slug} items={items} sections={sections} canJoin={v.canJoin} />
+      <CampaignCatalog slug={c.slug} campaignId={c.id} items={items} sections={sections} canJoin={v.canJoin} />
 
       <div className="mt-12 grid gap-10 lg:grid-cols-[1.2fr_1fr] lg:gap-12">
         <div className="space-y-10">

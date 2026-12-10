@@ -7,6 +7,7 @@ import { withViews } from "@/lib/campaigns";
 import { formatDate, priceFrom } from "@/lib/format";
 import CampaignStatusSelect from "@/components/CampaignStatusSelect";
 import DeleteCampaignButton from "@/components/DeleteCampaignButton";
+import ResetShopButton from "@/components/ResetShopButton";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +35,17 @@ export default async function AdminCampaigns({ searchParams }: { searchParams: P
           </Link>
         </div>
       </div>
+      {user.role === "admin" && (
+        <div className="card mb-6 border-red-200 p-5">
+          <h2 className="text-lg">Одна общая закупка</h2>
+          <p className="mt-1 text-sm text-muted">
+            Сохранит только товары (названия, цены, фото, варианты, вес), удалит все закупки и заказы и создаст одну общую закупку со стопом по весу.
+          </p>
+          <div className="mt-3">
+            <ResetShopButton />
+          </div>
+        </div>
+      )}
       <div className="card table-wrap">
         <table className="table">
           <thead>
@@ -62,6 +74,9 @@ export default async function AdminCampaigns({ searchParams }: { searchParams: P
                   <div className="flex flex-wrap items-center gap-1.5">
                     <CampaignStatusSelect campaignId={v.c.id} status={v.c.status} />
                     {v.pendingDecision && <span className="badge badge-olive text-[10px]">Нужно решение</span>}
+                    {v.c.status !== "open" && v.c.status !== "goal_reached" && v.c.status !== "scheduled" && (
+                      <span className="badge text-[10px] !border-amber-300 !bg-amber-50 !text-amber-800">Товары не видны в каталоге</span>
+                    )}
                   </div>
                 </td>
                 <td className="whitespace-nowrap">{v.items.count ? priceFrom(v.items.min, v.items.max) : "—"}</td>

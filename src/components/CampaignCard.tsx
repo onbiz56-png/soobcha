@@ -20,15 +20,15 @@ export default function CampaignCard({
   const { c } = v;
   const scheduled = c.status === "scheduled";
   const label = v.canJoin ? (v.goalReached ? "Присоединиться" : "Участвовать") : "Подробнее";
-  const cover = Array.isArray(c.images) && c.images[0] ? c.images[0] : "/images/hero-mobile.jpg";
+  const cover = Array.isArray(c.images) && c.images[0] ? c.images[0] : "/images/hero-glass.jpg";
   const startsAt = c.startsAt instanceof Date ? c.startsAt : new Date(c.startsAt);
   const endsAt = c.endsAt instanceof Date ? c.endsAt : new Date(c.endsAt);
 
   return (
-    <article className="card group relative flex flex-row overflow-hidden transition hover:border-olive">
+    <article className="card card-hover group relative flex flex-row overflow-hidden">
       <Link
         href={`/campaigns/${c.slug}`}
-        className="relative w-32 shrink-0 overflow-hidden bg-beige sm:w-48 md:w-56"
+        className="relative w-32 shrink-0 overflow-hidden bg-beige/70 sm:w-48 md:w-56"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img

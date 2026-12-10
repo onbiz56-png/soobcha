@@ -6,7 +6,7 @@ import { db } from "@/db";
 import { categories } from "@/db/schema";
 import { children as childCats, pathTo } from "@/lib/category-tree";
 import { getCategories } from "@/lib/queries";
-import Catalog, { type CatalogParams } from "@/components/Catalog";
+import ShopCatalog, { type ShopCatalogParams } from "@/components/ShopCatalog";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +18,7 @@ async function getCat(slug: string) {
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const c = await getCat((await params).slug);
   if (!c) return {};
-  return { title: c.name, description: `Совместные закупки: ${c.name}. ${c.description}` };
+  return { title: c.name, description: `Товары: ${c.name}. ${c.description}` };
 }
 
 export default async function CategoryPage({
@@ -26,7 +26,7 @@ export default async function CategoryPage({
   searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<CatalogParams>;
+  searchParams: Promise<ShopCatalogParams>;
 }) {
   const { slug } = await params;
   const cat = await getCat(slug);
@@ -38,7 +38,9 @@ export default async function CategoryPage({
   return (
     <div className="container-x pt-8">
       <nav className="text-sm text-muted" aria-label="Путь">
-        <Link href="/catalog" className="hover:text-olive">Каталог</Link>
+        <Link href="/catalog" className="hover:text-olive">
+          Каталог
+        </Link>
         {path.map((p, i) => (
           <span key={p.id}>
             {" / "}
@@ -51,11 +53,13 @@ export default async function CategoryPage({
       {subs.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-2" aria-label="Подкатегории">
           {subs.map((x) => (
-            <Link key={x.id} href={`/category/${x.slug}`} className="badge badge-outline hover:border-olive">{x.name}</Link>
+            <Link key={x.id} href={`/category/${x.slug}`} className="badge badge-outline hover:border-olive">
+              {x.name}
+            </Link>
           ))}
         </div>
       )}
-      <Catalog params={sp} fixedCategory={slug} action={`/category/${slug}`} />
+      <ShopCatalog params={{ ...sp, category: slug }} action={`/category/${slug}`} />
     </div>
   );
 }

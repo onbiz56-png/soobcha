@@ -6,3 +6,4 @@ node_modules
 uploads
 *.tsbuildinfo
 .vercel
+next-env.d.ts

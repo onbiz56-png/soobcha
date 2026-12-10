@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, ilike, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, isNull, ne, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
@@ -11,6 +11,8 @@ import {
   campaignSections,
   campaigns,
   categories,
+  favorites,
+  orderItems,
   orders,
   products,
   settings,
@@ -44,6 +46,12 @@ const lines = (s: string) => s.split(/\r?\n/).map((l) => l.trim()).filter(Boolea
 const intOrNull = (s: string) => {
   const n = Math.round(Number(s.replace(/\s/g, "").replace(",", ".")));
   return s && Number.isFinite(n) ? n : null;
+};
+const weightGramsFrom = (fd: FormData) => {
+  const g = intOrNull(str(fd, "weightGrams"));
+  if (g != null && g >= 0) return g;
+  const kg = Number(str(fd, "weightKg").replace(",", "."));
+  return Number.isFinite(kg) && kg > 0 ? Math.round(kg * 1000) : 0;
 };
 const parseMsk = (s: string) => {
   if (!s) return null;
@@ -142,6 +150,23 @@ export async function saveDefaultTermsAction(_: ActionState, fd: FormData): Prom
   return { ok: "Общие условия закупок сохранены" };
 }
 
+/* ------------------------- настройки магазина ------------------------- */
+
+export async function saveShopSettingsAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireAdmin();
+  const { saveShopSettings } = await import("@/lib/shop-settings");
+  const commissionPercent = Number(str(fd, "commissionPercent").replace(",", "."));
+  const minWeightKg = Number(str(fd, "minWeightKg").replace(",", "."));
+  const deliveryDays = Number(str(fd, "deliveryDays"));
+  if (!Number.isFinite(commissionPercent) || commissionPercent < 0 || commissionPercent > 50) return { error: "Комиссия должна быть от 0 до 50%" };
+  if (!Number.isFinite(minWeightKg) || minWeightKg <= 0 || minWeightKg > 1000) return { error: "Минимум веса — от 0 до 1000 кг" };
+  if (!Number.isFinite(deliveryDays) || deliveryDays < 0 || deliveryDays > 365) return { error: "Дней доставки — от 0 до 365" };
+  await saveShopSettings({ commissionPercent, minWeightKg, deliveryDays: Math.round(deliveryDays) });
+  await audit(user.id, "Обновлены настройки магазина", "settings", "shop_settings", `комиссия ${commissionPercent}%, стоп ${minWeightKg} кг, доставка ${deliveryDays} дн.`);
+  revalidatePath("/", "layout");
+  return { ok: "Настройки магазина сохранены" };
+}
+
 /* ------------------------------- закупки -------------------------------- */
 
 export async function saveCampaignAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -212,7 +237,7 @@ export async function saveCampaignAction(_: ActionState, fd: FormData): Promise<
     categoryId: Number(fd.get("categoryId")) || null,
     images: lines(str(fd, "images")).slice(0, MAX_PRODUCT_IMAGES),
     specs: parseSpecs(str(fd, "specs")),
-    goalType: ["amount", "orders", "units"].includes(str(fd, "goalType")) ? str(fd, "goalType") : "amount",
+    goalType: ["amount", "orders", "units", "weight"].includes(str(fd, "goalType")) ? str(fd, "goalType") : "amount",
     goalTarget,
     maxTarget: intOrNull(str(fd, "maxTarget")),
     startsAt,
@@ -263,6 +288,95 @@ async function hasActiveItems(campaignId: number) {
   return (r?.n ?? 0) > 0;
 }
 
+/** Сохранить только товары, удалить закупки/заказы и создать одну общую закупку */
+export async function resetShopToSingleCampaignAction(fd: FormData): Promise<ActionState> {
+  const user = await requireAdmin();
+  if (str(fd, "confirm") !== "DELETE_ALL") return { error: "Подтвердите удаление" };
+
+  // 1. Сохраняем товары: склад + товары закупок без привязки к складу (дедуп по названию)
+  const lib = await db.select().from(products);
+  const allItems = await db.select().from(campaignItems);
+  const seen = new Set<string>();
+  type Keep = { title: string; description: string; categoryId: number | null; subcategoryId: number | null; images: string[]; price: number; retailPrice: number | null; weightGrams: number; variantLabel: string; variants: string[]; variantConfigs: import("@/db/schema").VariantConfig[]; productId: number | null };
+  const keep: Keep[] = [];
+  for (const pr of lib) {
+    const k = pr.title.trim().toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    keep.push({ title: pr.title, description: pr.description, categoryId: pr.categoryId, subcategoryId: pr.subcategoryId, images: pr.images ?? [], price: pr.price, retailPrice: pr.retailPrice, weightGrams: pr.weightGrams ?? 0, variantLabel: pr.variantLabel, variants: pr.variants ?? [], variantConfigs: pr.variantConfigs ?? [], productId: pr.id });
+  }
+  for (const it of allItems) {
+    const k = it.title.trim().toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    keep.push({ title: it.title, description: it.description, categoryId: it.categoryId, subcategoryId: it.subcategoryId, images: it.images ?? [], price: it.price, retailPrice: it.retailPrice, weightGrams: it.weightGrams ?? 0, variantLabel: it.variantLabel, variants: it.variants ?? [], variantConfigs: it.variantConfigs ?? [], productId: it.productId });
+  }
+  if (!keep.length) return { error: "Товаров не найдено — нечего сохранять. Сначала добавьте товары." };
+
+  const defaults = await getDefaultCampaignTerms();
+  const { getShopSettings } = await import("@/lib/shop-settings");
+  const shop = await getShopSettings();
+  const now = new Date();
+
+  await db.transaction(async (tx) => {
+    // 2. Удаляем заказы/избранное/закупки (каскад снесёт позиции и товары закупок)
+    await tx.delete(favorites);
+    await tx.delete(orderItems);
+    await tx.delete(orders);
+    await tx.delete(campaigns);
+
+    // 3. Одна общая закупка со стопом по весу
+    const minPrice = Math.min(...keep.map((k) => k.price));
+    const [c] = await tx
+      .insert(campaigns)
+      .values({
+        campaignNumber: 1,
+        slug: "obschaya-zakupka",
+        title: "Общая закупка",
+        brand: "",
+        shortDescription: "Одна общая закупка на весь магазин. Стоп — при наборе веса.",
+        description: "Одна общая закупка на весь магазин. Стоп — при наборе веса, доставка до организатора — через 35 дней после стопа.",
+        images: keep[0]?.images?.slice(0, 1) ?? [],
+        unitPrice: minPrice,
+        goalType: "weight",
+        goalTarget: Math.round(shop.minWeightKg * 1000),
+        startsAt: now,
+        endsAt: new Date(now.getTime() + 30 * 86400000),
+        status: "open",
+        deliveryMethods: defaults.deliveryMethods,
+        organizerId: user.id,
+      })
+      .returning({ id: campaigns.id });
+
+    // 4. Возвращаем товары в общую закупку
+    let sort = 0;
+    for (const k of keep) {
+      await tx.insert(campaignItems).values({
+        campaignId: c.id,
+        productId: k.productId,
+        title: k.title,
+        description: k.description,
+        categoryId: k.categoryId,
+        subcategoryId: k.subcategoryId,
+        images: k.images.slice(0, MAX_PRODUCT_IMAGES),
+        price: k.price,
+        retailPrice: k.retailPrice,
+        weightGrams: k.weightGrams,
+        variantLabel: k.variantLabel,
+        variants: k.variants,
+        variantConfigs: k.variantConfigs,
+        sortOrder: sort,
+        isActive: true,
+      });
+      sort += 10;
+    }
+  });
+
+  await audit(user.id, "Сброс магазина: сохранены только товары", "campaign", "reset", `Товаров сохранено: ${keep.length}, создана одна общая закупка`);
+  revalidatePath("/", "layout");
+  return { ok: `Готово: сохранено товаров ${keep.length}, создана одна общая закупка (стоп ${shop.minWeightKg} кг).` };
+}
+
 /** Удаление закупки целиком */
 export async function deleteCampaignAction(fd: FormData) {
   const id = Number(fd.get("id"));
@@ -285,6 +399,131 @@ export async function deleteCampaignAction(fd: FormData) {
 
 /* --------------- склад отдельных товаров и сборка закупки (п. 4) --------------- */
 
+/** Активная закупка магазина (первая открытая/запланированная, не в архиве) */
+async function getActiveCampaignId(): Promise<number | null> {
+  const [row] = await db
+    .select({ id: campaigns.id })
+    .from(campaigns)
+    .where(and(inArray(campaigns.status, ["open", "goal_reached", "scheduled"]), isNull(campaigns.archivedAt)))
+    .orderBy(asc(campaigns.id))
+    .limit(1);
+  return row?.id ?? null;
+}
+
+/** Добавить товар склада в активную закупку, если его там ещё нет */
+/** Создать общую закупку, если активной нет (магазин не должен оставаться пустым) */
+async function ensureActiveCampaign(): Promise<number> {
+  const existing = await getActiveCampaignId();
+  if (existing) return existing;
+  const defaults = await getDefaultCampaignTerms();
+  const { getShopSettings } = await import("@/lib/shop-settings");
+  const shop = await getShopSettings();
+  const [owner] = await db.select({ id: users.id }).from(users).orderBy(asc(users.id)).limit(1);
+  const now = new Date();
+  const base = "obschaya-zakupka";
+  const [taken] = await db.select({ id: campaigns.id }).from(campaigns).where(eq(campaigns.slug, base)).limit(1);
+  const slug = taken ? `${base}-${Date.now().toString(36)}` : base;
+  const [created] = await db
+    .insert(campaigns)
+    .values({
+      campaignNumber: 1,
+      slug,
+      title: "Общая закупка",
+      brand: "",
+      shortDescription: "Одна общая закупка на весь магазин. Стоп — при наборе веса.",
+      description: "Одна общая закупка на весь магазин. Стоп — при наборе веса, доставка до организатора — через 35 дней после стопа.",
+      images: [],
+      unitPrice: 0,
+      goalType: "weight",
+      goalTarget: Math.round(shop.minWeightKg * 1000),
+      startsAt: now,
+      endsAt: new Date(now.getTime() + 365 * 86400000),
+      status: "open",
+      deliveryMethods: defaults.deliveryMethods,
+      organizerId: owner?.id ?? null,
+    })
+    .returning({ id: campaigns.id });
+  return created.id;
+}
+
+async function ensureProductInActiveCampaign(productId: number) {
+  const campaignId = await ensureActiveCampaign();
+  const [prod] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
+  if (!prod || !prod.isActive) return false;
+  const [existing] = await db
+    .select({ id: campaignItems.id })
+    .from(campaignItems)
+    .where(and(eq(campaignItems.campaignId, campaignId), eq(campaignItems.productId, productId)))
+    .limit(1);
+  if (existing) return false;
+  const [maxSortRow] = await db
+    .select({ maxS: sql<number | null>`max(${campaignItems.sortOrder})::int` })
+    .from(campaignItems)
+    .where(eq(campaignItems.campaignId, campaignId));
+  await db.insert(campaignItems).values({
+    campaignId,
+    productId: prod.id,
+    categoryId: prod.categoryId,
+    subcategoryId: prod.subcategoryId,
+    title: prod.title,
+    description: prod.description,
+    images: (prod.images ?? []).slice(0, MAX_PRODUCT_IMAGES),
+    price: prod.price,
+    retailPrice: prod.retailPrice,
+    weightGrams: prod.weightGrams ?? 0,
+    variantLabel: prod.variantLabel,
+    variants: prod.variants,
+    variantConfigs: prod.variantConfigs,
+    sortOrder: (maxSortRow?.maxS ?? -10) + 10,
+    isActive: true,
+  });
+  await syncCampaignPrice(campaignId);
+  return true;
+}
+
+/** Показать все товары склада в каталоге (добавить «сирот» в активную закупку) */
+export async function syncWarehouseToActiveCampaignAction(): Promise<ActionState> {
+  const user = await requireAdmin();
+  const campaignId = await ensureActiveCampaign();
+  const all = await db.select().from(products).where(eq(products.isActive, true));
+  const linked = await db
+    .select({ productId: campaignItems.productId })
+    .from(campaignItems)
+    .where(eq(campaignItems.campaignId, campaignId));
+  const linkedIds = new Set(linked.map((r) => r.productId).filter((id): id is number => id != null));
+  const orphans = all.filter((pr) => !linkedIds.has(pr.id));
+  if (!orphans.length) return { ok: "Все товары склада уже в каталоге." };
+  const [maxSortRow] = await db
+    .select({ maxS: sql<number | null>`max(${campaignItems.sortOrder})::int` })
+    .from(campaignItems)
+    .where(eq(campaignItems.campaignId, campaignId));
+  let nextSort = (maxSortRow?.maxS ?? -10) + 10;
+  for (const pr of orphans) {
+    await db.insert(campaignItems).values({
+      campaignId,
+      productId: pr.id,
+      categoryId: pr.categoryId,
+      subcategoryId: pr.subcategoryId,
+      title: pr.title,
+      description: pr.description,
+      images: (pr.images ?? []).slice(0, MAX_PRODUCT_IMAGES),
+      price: pr.price,
+      retailPrice: pr.retailPrice,
+      weightGrams: pr.weightGrams ?? 0,
+      variantLabel: pr.variantLabel,
+      variants: pr.variants,
+      variantConfigs: pr.variantConfigs,
+      sortOrder: nextSort,
+      isActive: true,
+    });
+    nextSort += 10;
+  }
+  await syncCampaignPrice(campaignId);
+  await audit(user.id, "Товары склада показаны в каталоге", "campaign", campaignId, `Добавлено товаров: ${orphans.length}`);
+  revalidatePath("/", "layout");
+  return { ok: `В каталог добавлено товаров: ${orphans.length}.` };
+}
+
 export async function saveProductAction(_: ActionState, fd: FormData): Promise<ActionState> {
   const user = await requireAdmin();
   const id = Number(fd.get("id")) || 0;
@@ -306,6 +545,7 @@ export async function saveProductAction(_: ActionState, fd: FormData): Promise<A
     images,
     price,
     retailPrice,
+    weightGrams: weightGramsFrom(fd),
     variantLabel: str(fd, "variantLabel") || "Цвет",
     variants,
     variantConfigs,
@@ -325,13 +565,18 @@ export async function saveProductAction(_: ActionState, fd: FormData): Promise<A
         images: values.images,
         price: values.price,
         retailPrice: values.retailPrice,
+        weightGrams: values.weightGrams,
         variantLabel: values.variantLabel,
         variants: values.variants,
         variantConfigs: values.variantConfigs,
       })
       .where(eq(campaignItems.productId, id));
+    // Если товар был создан до авто-добавления — подтянуть в активную закупку
+    await ensureProductInActiveCampaign(id);
   } else {
-    await db.insert(products).values(values);
+    const [ins] = await db.insert(products).values(values).returning({ id: products.id });
+    // Новый товар сразу показываем в каталоге (активная закупка)
+    if (ins) await ensureProductInActiveCampaign(ins.id);
   }
 
   await audit(user.id, id ? "Изменён товар в каталоге" : "Создан товар в каталоге", "product", id || title, `${title}, ${price} ₽`);
@@ -388,6 +633,7 @@ export async function addProductsToCampaignAction(campaignId: number, productIds
       images: p.images.slice(0, MAX_PRODUCT_IMAGES),
       price: p.price,
       retailPrice: p.retailPrice,
+      weightGrams: p.weightGrams ?? 0,
       variantLabel: p.variantLabel,
       variants: p.variants,
       variantConfigs: p.variantConfigs,
@@ -449,6 +695,7 @@ export async function saveItemAction(_: ActionState, fd: FormData): Promise<Acti
     images,
     price,
     retailPrice,
+    weightGrams: weightGramsFrom(fd),
     variantLabel: str(fd, "variantLabel") || "Цвет",
     variants,
     variantConfigs,
@@ -475,6 +722,7 @@ export async function saveItemAction(_: ActionState, fd: FormData): Promise<Acti
           images: values.images,
           price: values.price,
           retailPrice: values.retailPrice,
+          weightGrams: values.weightGrams,
           variantLabel: values.variantLabel,
           variants: values.variants,
           variantConfigs: values.variantConfigs,
@@ -511,6 +759,7 @@ export async function saveItemAction(_: ActionState, fd: FormData): Promise<Acti
           images: values.images,
           price: values.price,
           retailPrice: values.retailPrice,
+          weightGrams: values.weightGrams,
           variantLabel: values.variantLabel,
           variants: values.variants,
           variantConfigs: values.variantConfigs,

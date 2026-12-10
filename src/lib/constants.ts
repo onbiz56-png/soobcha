@@ -64,8 +64,23 @@ export const GOAL_TYPES = {
   amount: "Сумма заказов (₽)",
   orders: "Количество заказов",
   units: "Количество единиц товара",
+  weight: "Вес (граммы, стоп по весу)",
 } as const;
 export type GoalType = keyof typeof GOAL_TYPES;
+
+export const SHOP_SETTINGS_KEY = "shop_settings";
+
+export type ShopSettings = {
+  commissionPercent: number; // комиссия организатора, уже включена в цену
+  minWeightKg: number; // стоп по весу, кг
+  deliveryDays: number; // дней от стопа до доставки до организатора
+};
+
+export const DEFAULT_SHOP_SETTINGS: ShopSettings = {
+  commissionPercent: 10,
+  minWeightKg: 15,
+  deliveryDays: 35,
+};
 
 export const ROLES = {
   buyer: "Покупатель",
