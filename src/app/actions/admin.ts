@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, ilike, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, isNull, ne, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
@@ -399,6 +399,98 @@ export async function deleteCampaignAction(fd: FormData) {
 
 /* --------------- склад отдельных товаров и сборка закупки (п. 4) --------------- */
 
+/** Активная закупка магазина (первая открытая/запланированная, не в архиве) */
+async function getActiveCampaignId(): Promise<number | null> {
+  const [row] = await db
+    .select({ id: campaigns.id })
+    .from(campaigns)
+    .where(and(inArray(campaigns.status, ["open", "goal_reached", "scheduled"]), isNull(campaigns.archivedAt)))
+    .orderBy(asc(campaigns.id))
+    .limit(1);
+  return row?.id ?? null;
+}
+
+/** Добавить товар склада в активную закупку, если его там ещё нет */
+async function ensureProductInActiveCampaign(productId: number) {
+  const campaignId = await getActiveCampaignId();
+  if (!campaignId) return false;
+  const [prod] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
+  if (!prod || !prod.isActive) return false;
+  const [existing] = await db
+    .select({ id: campaignItems.id })
+    .from(campaignItems)
+    .where(and(eq(campaignItems.campaignId, campaignId), eq(campaignItems.productId, productId)))
+    .limit(1);
+  if (existing) return false;
+  const [maxSortRow] = await db
+    .select({ maxS: sql<number | null>`max(${campaignItems.sortOrder})::int` })
+    .from(campaignItems)
+    .where(eq(campaignItems.campaignId, campaignId));
+  await db.insert(campaignItems).values({
+    campaignId,
+    productId: prod.id,
+    categoryId: prod.categoryId,
+    subcategoryId: prod.subcategoryId,
+    title: prod.title,
+    description: prod.description,
+    images: (prod.images ?? []).slice(0, MAX_PRODUCT_IMAGES),
+    price: prod.price,
+    retailPrice: prod.retailPrice,
+    weightGrams: prod.weightGrams ?? 0,
+    variantLabel: prod.variantLabel,
+    variants: prod.variants,
+    variantConfigs: prod.variantConfigs,
+    sortOrder: (maxSortRow?.maxS ?? -10) + 10,
+    isActive: true,
+  });
+  await syncCampaignPrice(campaignId);
+  return true;
+}
+
+/** Показать все товары склада в каталоге (добавить «сирот» в активную закупку) */
+export async function syncWarehouseToActiveCampaignAction(): Promise<ActionState> {
+  const user = await requireAdmin();
+  const campaignId = await getActiveCampaignId();
+  if (!campaignId) return { error: "Нет активной закупки. Создайте закупку со статусом «Открыта»." };
+  const all = await db.select().from(products).where(eq(products.isActive, true));
+  const linked = await db
+    .select({ productId: campaignItems.productId })
+    .from(campaignItems)
+    .where(eq(campaignItems.campaignId, campaignId));
+  const linkedIds = new Set(linked.map((r) => r.productId).filter((id): id is number => id != null));
+  const orphans = all.filter((pr) => !linkedIds.has(pr.id));
+  if (!orphans.length) return { ok: "Все товары склада уже в каталоге." };
+  const [maxSortRow] = await db
+    .select({ maxS: sql<number | null>`max(${campaignItems.sortOrder})::int` })
+    .from(campaignItems)
+    .where(eq(campaignItems.campaignId, campaignId));
+  let nextSort = (maxSortRow?.maxS ?? -10) + 10;
+  for (const pr of orphans) {
+    await db.insert(campaignItems).values({
+      campaignId,
+      productId: pr.id,
+      categoryId: pr.categoryId,
+      subcategoryId: pr.subcategoryId,
+      title: pr.title,
+      description: pr.description,
+      images: (pr.images ?? []).slice(0, MAX_PRODUCT_IMAGES),
+      price: pr.price,
+      retailPrice: pr.retailPrice,
+      weightGrams: pr.weightGrams ?? 0,
+      variantLabel: pr.variantLabel,
+      variants: pr.variants,
+      variantConfigs: pr.variantConfigs,
+      sortOrder: nextSort,
+      isActive: true,
+    });
+    nextSort += 10;
+  }
+  await syncCampaignPrice(campaignId);
+  await audit(user.id, "Товары склада показаны в каталоге", "campaign", campaignId, `Добавлено товаров: ${orphans.length}`);
+  revalidatePath("/", "layout");
+  return { ok: `В каталог добавлено товаров: ${orphans.length}.` };
+}
+
 export async function saveProductAction(_: ActionState, fd: FormData): Promise<ActionState> {
   const user = await requireAdmin();
   const id = Number(fd.get("id")) || 0;
@@ -446,8 +538,12 @@ export async function saveProductAction(_: ActionState, fd: FormData): Promise<A
         variantConfigs: values.variantConfigs,
       })
       .where(eq(campaignItems.productId, id));
+    // Если товар был создан до авто-добавления — подтянуть в активную закупку
+    await ensureProductInActiveCampaign(id);
   } else {
-    await db.insert(products).values(values);
+    const [ins] = await db.insert(products).values(values).returning({ id: products.id });
+    // Новый товар сразу показываем в каталоге (активная закупка)
+    if (ins) await ensureProductInActiveCampaign(ins.id);
   }
 
   await audit(user.id, id ? "Изменён товар в каталоге" : "Создан товар в каталоге", "product", id || title, `${title}, ${price} ₽`);

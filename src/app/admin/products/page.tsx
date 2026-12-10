@@ -1,11 +1,15 @@
 import Link from "next/link";
-import { deleteProductAction } from "@/app/actions/admin";
+import { deleteProductAction, syncWarehouseToActiveCampaignAction } from "@/app/actions/admin";
+import { db } from "@/db";
+import { campaignItems, campaigns } from "@/db/schema";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { requireAdmin } from "@/lib/auth";
 import { listProducts } from "@/lib/catalog";
 import { formatMoney, formatWeight } from "@/lib/format";
 import { getCategories } from "@/lib/queries";
 import { flattenTree, optionLabel, pathTo } from "@/lib/category-tree";
 import ItemForm from "@/components/ItemForm";
+import ActionForm from "@/components/ActionForm";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +23,16 @@ export default async function AdminProductsPage({ searchParams }: { searchParams
   const subFilter = Number(sp.subcategoryId) || 0;
 
   const [all, categories] = await Promise.all([listProducts(), getCategories()]);
+  const activeCampaigns = await db
+    .select({ id: campaigns.id })
+    .from(campaigns)
+    .where(and(inArray(campaigns.status, ["open", "goal_reached", "scheduled"]), isNull(campaigns.archivedAt)));
+  const activeIds = activeCampaigns.map((c) => c.id);
+  const linkedRows = activeIds.length
+    ? await db.select({ productId: campaignItems.productId }).from(campaignItems).where(inArray(campaignItems.campaignId, activeIds))
+    : [];
+  const linkedIds = new Set(linkedRows.map((r) => r.productId).filter((id): id is number => id != null));
+  const orphanCount = all.filter((pr) => pr.isActive && !linkedIds.has(pr.id)).length;
   const flat = flattenTree(categories);
   const catById = new Map(categories.map((c) => [c.id, c]));
 
@@ -82,6 +96,15 @@ export default async function AdminProductsPage({ searchParams }: { searchParams
           <ItemForm standalone categories={categories} canManageGlobals />
         </div>
       </details>
+
+      {orphanCount > 0 && (
+        <div className="card border-amber-200 bg-amber-50 p-4">
+          <p className="text-sm">
+            <b>Не в каталоге: {orphanCount}</b> — товар(ы) есть на складе, но не добавлены в активную закупку, поэтому не видны покупателям.
+          </p>
+          <ActionForm action={async () => syncWarehouseToActiveCampaignAction()} submit="Показать все в каталоге" submitClass="btn btn-primary btn-sm mt-3"><span className="hidden" /></ActionForm>
+        </div>
+      )}
 
       {/* Поиск и фильтры */}
       <form method="get" className="card flex flex-wrap items-end gap-3 p-4">
@@ -160,6 +183,14 @@ export default async function AdminProductsPage({ searchParams }: { searchParams
                               <div className="min-w-0 flex-1">
                                 <p className="truncate font-medium leading-snug">{p.title}</p>
                                 <p className="truncate text-xs text-muted">{crumb} · фото: {p.images?.length ?? 0}{variantsCount ? ` · вариантов: ${variantsCount}` : ""}{p.weightGrams ? ` · вес: ${formatWeight(p.weightGrams)}` : " · вес не указан"}</p>
+                                <p className="mt-0.5">
+                                  {linkedIds.has(p.id) ? (
+                                    <span className="badge badge-olive text-[10px]">В каталоге</span>
+                                  ) : (
+                                    <span className="badge text-[10px] !border-amber-300 !bg-amber-50 !text-amber-800">Не в каталоге</span>
+                                  )}
+                                  {!p.isActive && <span className="badge ml-1 text-[10px]">Скрыт</span>}
+                                </p>
                               </div>
                               <div className="shrink-0 text-right">
                                 <p className="font-semibold">{formatMoney(p.price)}</p>
