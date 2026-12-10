@@ -176,6 +176,7 @@ export const products = pgTable(
     images: jsonb("images").$type<string[]>().notNull().default([]), // до 15 фото
     price: integer("price").notNull(),
     retailPrice: integer("retail_price"),
+    weightGrams: integer("weight_grams").notNull().default(0),
     variantLabel: text("variant_label").notNull().default("Цвет"),
     variants: jsonb("variants").$type<string[]>().notNull().default([]),
     variantConfigs: jsonb("variant_configs").$type<VariantConfig[]>().notNull().default([]),
@@ -217,6 +218,7 @@ export const campaignItems = pgTable(
     images: jsonb("images").$type<string[]>().notNull().default([]), // до 15 фото
     price: integer("price").notNull(),
     retailPrice: integer("retail_price"),
+    weightGrams: integer("weight_grams").notNull().default(0),
     variantLabel: text("variant_label").notNull().default("Цвет"),
     variants: jsonb("variants").$type<string[]>().notNull().default([]),
     variantConfigs: jsonb("variant_configs").$type<VariantConfig[]>().notNull().default([]),
@@ -242,6 +244,8 @@ export const orders = pgTable(
     quantity: integer("quantity").notNull().default(1),
     unitPrice: integer("unit_price").notNull(),
     total: integer("total").notNull(),
+    commission: integer("commission").notNull().default(0), // часть total — комиссия организатора (уже в цене)
+    weightGrams: integer("weight_grams").notNull().default(0),
     status: text("status").notNull().default("joined"),
     deliveryMethod: text("delivery_method").notNull(),
     deliveryAddress: text("delivery_address").notNull().default(""),
@@ -270,6 +274,7 @@ export const orderItems = pgTable(
     quantity: integer("quantity").notNull(),
     unitPrice: integer("unit_price").notNull(),
     total: integer("total").notNull(),
+    weightGrams: integer("weight_grams").notNull().default(0),
   },
   (t) => [index("order_items_order_idx").on(t.orderId)],
 );

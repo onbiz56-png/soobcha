@@ -10,6 +10,7 @@ import BottomNav from "@/components/BottomNav";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import PwaRegister from "@/components/PwaRegister";
+import ShopAnnouncement from "@/components/ShopAnnouncement";
 import "./globals.css";
 
 export const dynamic = "force-dynamic";
@@ -51,6 +52,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         />
       </head>
       <body>
+        <ShopAnnouncement />
         <Header user={user} unread={unread} />
         <main className="min-h-[60vh]">{children}</main>
         <Footer />

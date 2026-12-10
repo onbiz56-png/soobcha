@@ -8,6 +8,7 @@ import { requireUser } from "@/lib/auth";
 import { getCampaignBySlug } from "@/lib/campaigns";
 import { getCampaignItems, getCampaignSections } from "@/lib/catalog";
 import { priceFrom } from "@/lib/format";
+import { getShopSettings } from "@/lib/shop-settings";
 import CheckoutForm from "@/components/CheckoutForm";
 import ProgressBar from "@/components/ProgressBar";
 
@@ -27,7 +28,7 @@ export default async function CheckoutPage({
   const v = await getCampaignBySlug(slug);
   if (!v || v.c.status === "draft") notFound();
   const { c } = v;
-  const [addrs, items, sections] = await Promise.all([db.select().from(addresses).where(eq(addresses.userId, user.id)), getCampaignItems(c.id), getCampaignSections(c.id)]);
+  const [addrs, items, sections, shop] = await Promise.all([db.select().from(addresses).where(eq(addresses.userId, user.id)), getCampaignItems(c.id), getCampaignSections(c.id), getShopSettings()]);
 
   return (
     <div className="container-x max-w-5xl pt-8">
@@ -36,7 +37,7 @@ export default async function CheckoutPage({
       {!v.canJoin || !items.length ? (
         <div className="card mt-6 p-8">
           <p className="text-lg">Сбор по этой закупке завершён или ещё не начался.</p>
-          <Link href="/catalog?status=open" className="btn btn-primary mt-4">Открытые закупки</Link>
+          <Link href="/campaigns" className="btn btn-primary mt-4">Открытые закупки</Link>
         </div>
       ) : (
         <div className="mt-6 grid gap-8 lg:grid-cols-[1fr_340px]">
@@ -69,6 +70,7 @@ export default async function CheckoutPage({
             <ProgressBar percent={v.percent} reached={v.goalReached} />
             <p className="text-sm">{v.progressText}</p>
             <p className="text-xs text-muted">{v.remainingText}</p>
+            <p className="text-xs text-muted">Цена уже включает комиссию организатора {shop.commissionPercent}%.</p>
           </aside>
         </div>
       )}

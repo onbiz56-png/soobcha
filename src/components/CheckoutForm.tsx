@@ -6,6 +6,7 @@ import { placeOrderAction } from "@/app/actions/user";
 import { DELIVERY_METHODS } from "@/lib/constants";
 import { formatMoney } from "@/lib/format";
 import ActionForm from "./ActionForm";
+import { CART_EVENT, loadGlobalCart, saveGlobalCart, type GlobalCartEntry } from "@/lib/cart";
 
 export type CheckoutItem = {
   id: number;
@@ -19,15 +20,7 @@ export type CheckoutItem = {
   variants: string[];
 };
 
-type CartEntry = {
-  key: string;
-  itemId: number;
-  title: string;
-  variant: string;
-  price: number;
-  qty: number;
-  image: string | null;
-};
+type CartEntry = GlobalCartEntry;
 
 type Props = {
   campaignId: number;
@@ -45,33 +38,15 @@ const MAX_QTY = 99;
 const keyOf = (itemId: number, vi: number) => `${itemId}__${vi}`;
 
 export default function CheckoutForm(p: Props) {
-  const storageKey = `soobcha_cart_${p.slug}`;
   const [loaded, setLoaded] = useState(false);
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [method, setMethod] = useState(p.deliveryMethods[0] ?? "pickup");
   const [address, setAddress] = useState("");
 
   useEffect(() => {
-    let initial: CartEntry[] = [];
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          initial = parsed.filter(
-            (entry) =>
-              entry &&
-              typeof entry.itemId === "number" &&
-              typeof entry.qty === "number" &&
-              entry.qty > 0 &&
-              p.items.some((it) => it.id === entry.itemId),
-          );
-        }
-      }
-    } catch {
-      // игнорируем ошибки localStorage
-    }
-
+    let initial = loadGlobalCart().filter(
+      (entry) => entry.campaignId === p.campaignId && entry.qty > 0 && p.items.some((it) => it.id === entry.itemId),
+    );
     if (!initial.length && p.focusItemId) {
       const focused = p.items.find((i) => i.id === p.focusItemId);
       if (focused) {
@@ -80,31 +55,35 @@ export default function CheckoutForm(p: Props) {
           {
             key: `${focused.id}::${firstVariant}`,
             itemId: focused.id,
+            campaignId: p.campaignId,
+            campaignSlug: p.slug,
             title: focused.title,
             variant: firstVariant,
             price: focused.price,
             qty: 1,
             image: focused.image,
+            weightGrams: 0,
           },
         ];
       }
     }
-
     setCart(initial);
     setLoaded(true);
-  }, [storageKey, p.items, p.focusItemId]);
+    const sync = () => {
+      setCart(loadGlobalCart().filter((entry) => entry.campaignId === p.campaignId && entry.qty > 0 && p.items.some((it) => it.id === entry.itemId)));
+    };
+    window.addEventListener(CART_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(CART_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, [p.campaignId, p.items, p.focusItemId, p.slug]);
 
   function updateCart(next: CartEntry[]) {
     setCart(next);
-    try {
-      if (next.length) {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } else {
-        localStorage.removeItem(storageKey);
-      }
-    } catch {
-      // игнорируем
-    }
+    const others = loadGlobalCart().filter((c) => c.campaignId !== p.campaignId);
+    saveGlobalCart([...others, ...next]);
   }
 
   function changeQty(key: string, delta: number) {
@@ -119,11 +98,8 @@ export default function CheckoutForm(p: Props) {
   }
 
   function handleFormSubmit() {
-    try {
-      localStorage.removeItem(storageKey);
-    } catch {
-      // игнорируем
-    }
+    const others = loadGlobalCart().filter((c) => c.campaignId !== p.campaignId);
+    saveGlobalCart(others);
   }
 
   // Переводим позиции корзины в формат qty__${itemId}__${variantIndex}, который ждёт сервер

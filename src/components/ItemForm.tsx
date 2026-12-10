@@ -150,7 +150,7 @@ export default function ItemForm({
   const [newSizeInput, setNewSizeInput] = useState("");
 
   // Калькулятор себестоимости, веса и итоговой цены
-  const [weightKg, setWeightKg] = useState<string>("");
+  const [weightKg, setWeightKg] = useState<string>(item?.weightGrams ? String(item.weightGrams / 1000) : "");
   const [priceCny, setPriceCny] = useState<string>("");
   const [cnyRate, setCnyRate] = useState<number>(defaultCnyRate);
   const [usdRate, setUsdRate] = useState<number>(defaultUsdRate);
@@ -618,7 +618,8 @@ export default function ItemForm({
 
       {/* ВЕС ТОВАРА (отдельной строкой, всегда запрашивается) */}
       <div>
-        <label className="label" htmlFor={`${k}-weight`}>Вес товара, кг (обязательно для расчёта доставки $3.5/кг)</label>
+        <input type="hidden" name="weightGrams" value={weightKg ? String(Math.round((parseFloat(weightKg.replace(",", ".")) || 0) * 1000)) : ""} />
+        <label className="label" htmlFor={`${k}-weight`}>Вес товара, кг (для стопа по весу и расчёта доставки $3.5/кг)</label>
         <input
           id={`${k}-weight`}
           name="weightKg"

@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { addresses, favorites, notifications, orders, supportTickets, users } from "@/db/schema";
+import { addresses, campaignItems, favorites, notifications, orders, supportTickets, users } from "@/db/schema";
 import { getUser, requireUser } from "@/lib/auth";
 import { joinCampaign, setOrderStatus, type JoinLine } from "@/lib/campaigns";
 import { notifyAdmins } from "@/lib/notify";
@@ -67,6 +67,72 @@ export async function placeOrderAction(_: ActionState, fd: FormData): Promise<Ac
   });
   if ("error" in res) return { error: res.error };
   redirect(`/account/orders/${res.number}?new=1`);
+}
+
+/** Общая корзина: поля line__<campaignId>__<itemId>__<variantUrlEncoded> = количество */
+export async function placeGlobalOrderAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireUser("/checkout");
+  const contactName = str(fd, "contactName");
+  const contactPhone = str(fd, "contactPhone");
+  const deliveryMethod = str(fd, "deliveryMethod");
+  const deliveryAddress = str(fd, "deliveryAddress");
+  if (contactName.length < 2) return { error: "Укажите имя получателя" };
+  if (contactPhone.replace(/\D/g, "").length < 10) return { error: "Укажите телефон получателя" };
+  if (!deliveryMethod) return { error: "Выберите способ получения" };
+  if (deliveryMethod !== "pickup" && deliveryAddress.length < 5) return { error: "Укажите адрес или пункт выдачи" };
+  if (!fd.get("terms")) return { error: "Подтвердите условия закупки и оферту" };
+
+  type RawLine = { campaignId: number; itemId: number; variant: string; quantity: number };
+  const raw: RawLine[] = [];
+  for (const [key, val] of fd.entries()) {
+    const m = /^line__(\d+)__(\d+)__(.*)$/.exec(key);
+    if (!m) continue;
+    const quantity = Math.floor(Number(val));
+    if (!quantity || quantity < 1) continue;
+    let variant = "";
+    try { variant = decodeURIComponent(m[3]); } catch { variant = m[3]; }
+    raw.push({ campaignId: Number(m[1]), itemId: Number(m[2]), variant, quantity });
+  }
+  if (!raw.length) return { error: "Корзина пуста" };
+
+  // Группируем по закупкам и резолвим индекс варианта по имени
+  const byCampaign = new Map<number, RawLine[]>();
+  for (const r of raw) {
+    const list = byCampaign.get(r.campaignId) ?? [];
+    list.push(r);
+    byCampaign.set(r.campaignId, list);
+  }
+
+  const numbers: string[] = [];
+  for (const [campaignId, lines] of byCampaign) {
+    const catalog = await db.select().from(campaignItems).where(eq(campaignItems.campaignId, campaignId));
+    const byId = new Map(catalog.map((i) => [i.id, i]));
+    const joinLines: JoinLine[] = [];
+    for (const l of lines) {
+      const item = byId.get(l.itemId);
+      if (!item) return { error: "Одного из товаров нет в каталоге. Обновите корзину и повторите." };
+      const configs = item.variantConfigs?.length ? item.variantConfigs : item.variants.map((name) => ({ name, images: [], price: null }));
+      let variantIndex = -1;
+      if (configs.length) {
+        const idx = configs.findIndex((c) => c.name === l.variant);
+        variantIndex = idx >= 0 ? idx : 0;
+      }
+      joinLines.push({ itemId: l.itemId, variantIndex, quantity: l.quantity });
+    }
+    const res = await joinCampaign({
+      campaignId,
+      userId: user.id,
+      lines: joinLines,
+      deliveryMethod,
+      deliveryAddress,
+      contactName,
+      contactPhone,
+      comment: str(fd, "comment"),
+    });
+    if ("error" in res) return { error: res.error };
+    numbers.push(res.number);
+  }
+  redirect(numbers.length === 1 ? `/account/orders/${numbers[0]}?new=1` : "/account/orders?new=1");
 }
 
 export async function reportPaymentAction(fd: FormData) {

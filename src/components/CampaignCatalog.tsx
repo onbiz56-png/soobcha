@@ -4,16 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { CampaignItem, CampaignSection, VariantConfig } from "@/db/schema";
 import { formatMoney } from "@/lib/format";
+import { CART_EVENT, loadGlobalCart, saveGlobalCart, type GlobalCartEntry } from "@/lib/cart";
 
-export type CartEntry = {
-  key: string;
-  itemId: number;
-  title: string;
-  variant: string;
-  price: number;
-  qty: number;
-  image: string | null;
-};
+export type CartEntry = GlobalCartEntry;
 
 const grid3Style = {
   display: "grid",
@@ -96,11 +89,13 @@ function parseProductOptions(it: CampaignItem): ParsedProductOptions {
 
 export default function CampaignCatalog({
   slug,
+  campaignId,
   items,
   sections,
   canJoin,
 }: {
   slug: string;
+  campaignId: number;
   items: CampaignItem[];
   sections: CampaignSection[];
   canJoin: boolean;
@@ -113,27 +108,23 @@ export default function CampaignCatalog({
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [justAdded, setJustAdded] = useState(false);
 
-  const storageKey = `soobcha_cart_${slug}`;
-
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setCart(parsed);
-      }
-    } catch {
-      // игнорируем
-    }
-  }, [storageKey]);
+    const sync = () => setCart(loadGlobalCart().filter((c) => c.campaignId === campaignId));
+    sync();
+    window.addEventListener(CART_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(CART_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, [campaignId]);
 
   function saveCart(next: CartEntry[]) {
+    // next — только позиции этой закупки; сохраняем общую корзину целиком
+    const all = loadGlobalCart().filter((c) => c.campaignId !== campaignId);
+    const merged = [...all, ...next];
     setCart(next);
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-    } catch {
-      // игнорируем
-    }
+    saveGlobalCart(merged);
   }
 
   if (!items.length) return null;
@@ -214,11 +205,14 @@ export default function CampaignCatalog({
       next.push({
         key,
         itemId: activeItem.id,
+        campaignId,
+        campaignSlug: slug,
         title: activeItem.title,
         variant: resolvedVariantName,
         price: modalPrice,
         qty: modalQty,
         image: modalPhotos[0] ?? null,
+        weightGrams: activeItem.weightGrams ?? 0,
       });
     }
     saveCart(next);
@@ -397,7 +391,7 @@ export default function CampaignCatalog({
                 Выбрано товаров: {totalUnits} шт. на сумму <strong className="text-ink">{formatMoney(totalSum)}</strong>
               </p>
             </div>
-            <Link href={`/checkout/${slug}`} className="btn btn-primary">
+            <Link href="/checkout" className="btn btn-primary">
               Перейти к оформлению →
             </Link>
           </div>
@@ -609,7 +603,7 @@ export default function CampaignCatalog({
                           >
                             Продолжить выбор
                           </button>
-                          <Link href={`/checkout/${slug}`} className="btn btn-outline btn-sm flex-1">
+                          <Link href="/checkout" className="btn btn-outline btn-sm flex-1">
                             Оформить заказ ({totalUnits})
                           </Link>
                         </div>

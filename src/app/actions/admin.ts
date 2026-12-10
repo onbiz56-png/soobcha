@@ -45,6 +45,12 @@ const intOrNull = (s: string) => {
   const n = Math.round(Number(s.replace(/\s/g, "").replace(",", ".")));
   return s && Number.isFinite(n) ? n : null;
 };
+const weightGramsFrom = (fd: FormData) => {
+  const g = intOrNull(str(fd, "weightGrams"));
+  if (g != null && g >= 0) return g;
+  const kg = Number(str(fd, "weightKg").replace(",", "."));
+  return Number.isFinite(kg) && kg > 0 ? Math.round(kg * 1000) : 0;
+};
 const parseMsk = (s: string) => {
   if (!s) return null;
   const d = new Date(s.length === 16 ? `${s}:00+03:00` : s);
@@ -142,6 +148,23 @@ export async function saveDefaultTermsAction(_: ActionState, fd: FormData): Prom
   return { ok: "Общие условия закупок сохранены" };
 }
 
+/* ------------------------- настройки магазина ------------------------- */
+
+export async function saveShopSettingsAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireAdmin();
+  const { saveShopSettings } = await import("@/lib/shop-settings");
+  const commissionPercent = Number(str(fd, "commissionPercent").replace(",", "."));
+  const minWeightKg = Number(str(fd, "minWeightKg").replace(",", "."));
+  const deliveryDays = Number(str(fd, "deliveryDays"));
+  if (!Number.isFinite(commissionPercent) || commissionPercent < 0 || commissionPercent > 50) return { error: "Комиссия должна быть от 0 до 50%" };
+  if (!Number.isFinite(minWeightKg) || minWeightKg <= 0 || minWeightKg > 1000) return { error: "Минимум веса — от 0 до 1000 кг" };
+  if (!Number.isFinite(deliveryDays) || deliveryDays < 0 || deliveryDays > 365) return { error: "Дней доставки — от 0 до 365" };
+  await saveShopSettings({ commissionPercent, minWeightKg, deliveryDays: Math.round(deliveryDays) });
+  await audit(user.id, "Обновлены настройки магазина", "settings", "shop_settings", `комиссия ${commissionPercent}%, стоп ${minWeightKg} кг, доставка ${deliveryDays} дн.`);
+  revalidatePath("/", "layout");
+  return { ok: "Настройки магазина сохранены" };
+}
+
 /* ------------------------------- закупки -------------------------------- */
 
 export async function saveCampaignAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -212,7 +235,7 @@ export async function saveCampaignAction(_: ActionState, fd: FormData): Promise<
     categoryId: Number(fd.get("categoryId")) || null,
     images: lines(str(fd, "images")).slice(0, MAX_PRODUCT_IMAGES),
     specs: parseSpecs(str(fd, "specs")),
-    goalType: ["amount", "orders", "units"].includes(str(fd, "goalType")) ? str(fd, "goalType") : "amount",
+    goalType: ["amount", "orders", "units", "weight"].includes(str(fd, "goalType")) ? str(fd, "goalType") : "amount",
     goalTarget,
     maxTarget: intOrNull(str(fd, "maxTarget")),
     startsAt,
@@ -306,6 +329,7 @@ export async function saveProductAction(_: ActionState, fd: FormData): Promise<A
     images,
     price,
     retailPrice,
+    weightGrams: weightGramsFrom(fd),
     variantLabel: str(fd, "variantLabel") || "Цвет",
     variants,
     variantConfigs,
@@ -325,6 +349,7 @@ export async function saveProductAction(_: ActionState, fd: FormData): Promise<A
         images: values.images,
         price: values.price,
         retailPrice: values.retailPrice,
+        weightGrams: values.weightGrams,
         variantLabel: values.variantLabel,
         variants: values.variants,
         variantConfigs: values.variantConfigs,
@@ -388,6 +413,7 @@ export async function addProductsToCampaignAction(campaignId: number, productIds
       images: p.images.slice(0, MAX_PRODUCT_IMAGES),
       price: p.price,
       retailPrice: p.retailPrice,
+      weightGrams: p.weightGrams ?? 0,
       variantLabel: p.variantLabel,
       variants: p.variants,
       variantConfigs: p.variantConfigs,
@@ -449,6 +475,7 @@ export async function saveItemAction(_: ActionState, fd: FormData): Promise<Acti
     images,
     price,
     retailPrice,
+    weightGrams: weightGramsFrom(fd),
     variantLabel: str(fd, "variantLabel") || "Цвет",
     variants,
     variantConfigs,
@@ -475,6 +502,7 @@ export async function saveItemAction(_: ActionState, fd: FormData): Promise<Acti
           images: values.images,
           price: values.price,
           retailPrice: values.retailPrice,
+          weightGrams: values.weightGrams,
           variantLabel: values.variantLabel,
           variants: values.variants,
           variantConfigs: values.variantConfigs,
@@ -511,6 +539,7 @@ export async function saveItemAction(_: ActionState, fd: FormData): Promise<Acti
           images: values.images,
           price: values.price,
           retailPrice: values.retailPrice,
+          weightGrams: values.weightGrams,
           variantLabel: values.variantLabel,
           variants: values.variants,
           variantConfigs: values.variantConfigs,

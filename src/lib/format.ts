@@ -61,3 +61,17 @@ export function slugify(s: string) {
 export function priceFrom(min: number, max: number) {
   return min < max ? `от ${formatMoney(min)}` : formatMoney(min);
 }
+
+/** 8200 г → «8,2 кг», 500 г → «0,5 кг», 15000 г → «15 кг» */
+export function formatWeight(grams: number) {
+  const kg = grams / 1000;
+  const s = kg >= 10 ? String(Math.round(kg)) : kg.toFixed(1).replace(".", ",").replace(",0", "");
+  return `${s} кг`;
+}
+
+/** Короткая дата для прогноза: «26 января» */
+export function formatShortDate(d: Date | string | null | undefined) {
+  if (!d) return "—";
+  const date = typeof d === "string" ? new Date(d) : d;
+  return date.toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: "Europe/Moscow" });
+}

@@ -239,6 +239,7 @@ export default function CampaignForm({
                 required
                 className="input"
               />
+              <p className="hint">Для «Вес» указывайте граммы: 15 кг = 15000. Стоп — при наборе веса, доставка — через 35 дней после стопа.</p>
             </div>
             <div>
               <label className="label" htmlFor="maxTarget">Максимальный объём (необязательно)</label>
