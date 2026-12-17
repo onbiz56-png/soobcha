@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import type { CampaignItem, CampaignSection, Category, Product } from "@/db/schema";
 import {
   addProductsToCampaignAction,
@@ -36,6 +36,13 @@ export default function ItemsAdmin({
   const [librarySearch, setLibrarySearch] = useState("");
   const [libraryError, setLibraryError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  // Редактор раскрывается на месте карточки — подкручиваем к нему экран
+  useEffect(() => {
+    if (editingId == null) return;
+    const el = document.getElementById(`item-edit-${editingId}`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [editingId]);
 
   const nextSort = items.reduce((m, i) => Math.max(m, i.sortOrder), 0) + 10;
   const nextSectionSort = sections.reduce((m, s) => Math.max(m, s.sortOrder), 0) + 10;
@@ -211,6 +218,30 @@ export default function ItemsAdmin({
         {items.map((it, idx) => {
           const itemImgs = Array.isArray(it.images) ? it.images : [];
           const itemVars = Array.isArray(it.variants) ? it.variants : [];
+          if (editingId === it.id) {
+            return (
+              <div
+                key={it.id}
+                id={`item-edit-${it.id}`}
+                style={{ gridColumn: "1 / -1" }}
+                className="card border-2 border-olive p-5 scroll-mt-24"
+              >
+                <div className="mb-4 flex items-center justify-between gap-3">
+                  <h3 className="text-lg font-medium">Редактирование: {it.title}</h3>
+                  <button type="button" onClick={() => setEditingId(null)} className="btn btn-outline btn-sm">
+                    Закрыть
+                  </button>
+                </div>
+                <ItemForm
+                  campaignId={campaignId}
+                  item={it}
+                  sections={sections}
+                  categories={categories}
+                  canManageGlobals={canManageGlobals}
+                />
+              </div>
+            );
+          }
           return (
             <div
               key={it.id}
@@ -242,12 +273,19 @@ export default function ItemsAdmin({
                   </div>
                 </div>
 
-                {itemImgs[0] && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={itemImgs[0]} alt="" className="mb-2 aspect-square w-full rounded-lg object-cover" />
-                )}
-                <h3 className="line-clamp-2 text-sm font-medium">{it.title}</h3>
-                <p className="mt-1 text-sm font-semibold">{formatMoney(it.price)}</p>
+                <button
+                  type="button"
+                  onClick={() => setEditingId(it.id)}
+                  className="block w-full cursor-pointer text-left"
+                  title="Открыть товар"
+                >
+                  {itemImgs[0] && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={itemImgs[0]} alt="" className="mb-2 aspect-square w-full rounded-lg object-cover" />
+                  )}
+                  <h3 className="line-clamp-2 text-sm font-medium">{it.title}</h3>
+                  <p className="mt-1 text-sm font-semibold">{formatMoney(it.price)}</p>
+                </button>
                 {itemVars.length > 0 && (
                   <p className="mt-1 truncate text-xs text-muted">{it.variantLabel}: {itemVars.join(", ")}</p>
                 )}
@@ -265,20 +303,6 @@ export default function ItemsAdmin({
           );
         })}
       </div>
-
-      {editingId && (() => {
-        const target = items.find((x) => x.id === editingId);
-        if (!target) return null;
-        return (
-          <div className="card border-2 border-olive p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-lg font-medium">Редактирование: {target.title}</h3>
-              <button type="button" onClick={() => setEditingId(null)} className="btn btn-outline btn-sm">Закрыть</button>
-            </div>
-            <ItemForm campaignId={campaignId} item={target} sections={sections} categories={categories} canManageGlobals={canManageGlobals} />
-          </div>
-        );
-      })()}
 
       <details className="card p-4" open={!items.length}>
         <summary className="cursor-pointer font-medium text-olive">+ Создать новый товар</summary>
