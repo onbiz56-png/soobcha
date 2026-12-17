@@ -481,6 +481,11 @@ async function ensureProductInActiveCampaign(productId: number) {
   return true;
 }
 
+/** Обёртка для <ActionForm>: клиентский компонент требует сигнатуру (state, formData) */
+export async function syncWarehouseFormAction(_: ActionState, _fd: FormData): Promise<ActionState> {
+  return syncWarehouseToActiveCampaignAction();
+}
+
 /** Показать все товары склада в каталоге (добавить «сирот» в активную закупку) */
 export async function syncWarehouseToActiveCampaignAction(): Promise<ActionState> {
   const user = await requireAdmin();

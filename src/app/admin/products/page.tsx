@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { deleteProductAction, syncWarehouseToActiveCampaignAction } from "@/app/actions/admin";
+import { deleteProductAction, syncWarehouseFormAction } from "@/app/actions/admin";
 import { db } from "@/db";
 import { campaignItems, campaigns } from "@/db/schema";
 import { eq } from "drizzle-orm";
@@ -115,7 +115,7 @@ export default async function AdminProductsPage({ searchParams }: { searchParams
           <p className="text-sm">
             <b>Не в каталоге: {orphanCount}</b> — товар(ы) есть на складе, но не добавлены в активную закупку, поэтому не видны покупателям.
           </p>
-          <ActionForm action={async () => syncWarehouseToActiveCampaignAction()} submit="Показать все в каталоге" submitClass="btn btn-primary btn-sm mt-3"><span className="hidden" /></ActionForm>
+          <ActionForm action={syncWarehouseFormAction} submit="Показать все в каталоге" submitClass="btn btn-primary btn-sm mt-3"><span className="hidden" /></ActionForm>
         </div>
       )}
 
